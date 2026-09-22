@@ -34,19 +34,27 @@ fuckssj 是一个本地优先的记账 App，用来继续使用已有的随手�
 
 ### iOS
 
-iOS 版本使用同一套账本数据规则和本地存储逻辑，但本项目不发布官方签名的 iOS 安装包，也不通过 App Store 或 TestFlight 分发。
+iOS 版本通过 [GitHub Releases](https://github.com/Huaqiang-Liu/fuckssj/releases/latest) 提供用于自签侧载的 `.ipa` 文件，不通过 App Store 或 TestFlight 分发。IPA 为真机 Release 构建，未附带分发签名，需要使用自己的 Apple ID 或开发者证书签名后安装。
 
-这是 Apple 平台签名和侧载限制带来的现实成本：如果你想在 iPhone 或 iPad 上使用 iOS 版本，需要自己准备 macOS、Xcode、Flutter 和可用的 Apple ID/签名配置，然后从源码构建运行。例如：
+1. 在最新 Release 中下载 `fuckssj-v1.0.1+4-unsigned.ipa`，后续版本选择对应版本的 IPA 文件。
+2. 在电脑上安装 [Sideloadly](https://sideloadly.io/) 或按 [AltStore Classic 官方教程](https://faq.altstore.io/) 配置侧载工具。这些工具提供 macOS 和 Windows 安装方式，无需自行安装 Flutter 或编译源码。
+3. 将 iPhone 或 iPad 连接到电脑并信任电脑，在侧载工具中选择设备、导入 IPA，再按工具提示使用自己的 Apple ID 完成签名和安装。已有开发者证书的用户也可以使用支持该证书的工具重签 IPA。
+4. 如系统提示，按工具教程在设备设置中信任开发者并启用开发者模式，然后打开 App。
+
+免费 Apple ID 的签名通常需要每 7 天刷新，具体限制以 Apple 和侧载工具的当前说明为准。请在签名过期前刷新；升级时尽量沿用相同的签名账号和应用标识，覆盖安装前先导出账本备份，避免卸载或更换应用标识造成数据丢失。
+
+需要从源码调试时，在 macOS 上安装 Xcode 和 Flutter，然后运行：
 
 ```sh
 cd app
 flutter pub get
-flutter run --release
+open -a Simulator
+flutter run
 ```
 
-如果 Xcode 要求选择 Team、修改 Bundle ID 或创建本机开发证书，请按 Xcode 的 Signing & Capabilities 提示处理。免费 Apple ID 通常只能用于个人设备开发调试，并会受到 Apple 账号、设备和证书有效期等限制。
+在项目根目录执行 `./scripts/build_ios_ipa.sh` 可构建用于自签的真机 Release IPA，输出位于 `app/build/ios/ipa/`。
 
-没有 Mac 或不愿处理 iOS 签名配置的用户，无法直接安装本项目的 iOS 版本。建议使用 Android APK 版本，或自行在具备 Apple 开发环境的机器上构建。
+如需用 Xcode 打开工程，执行 `open ios/Runner.xcworkspace`。连接真机运行时，按 Xcode 的 Signing & Capabilities 提示配置 Team 和 Bundle ID。
 
 iOS 对文件访问采用系统文件选择器和 App 沙盒机制：导入账本后，App 会把文件复制到自己的管理目录；导出账本时，需要选择系统允许写入的位置。
 

@@ -6,6 +6,7 @@ import 'dart:math' as math;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:sqlite3/sqlite3.dart' hide Row;
 
 import '../../app/app_snack_bar.dart';
@@ -463,10 +464,15 @@ class HomePage extends StatelessWidget {
   }
 }
 
-class _HomeFooter extends StatelessWidget {
+class _HomeFooter extends StatefulWidget {
   const _HomeFooter();
 
-  static const _version = '1.0.0+2';
+  @override
+  State<_HomeFooter> createState() => _HomeFooterState();
+}
+
+class _HomeFooterState extends State<_HomeFooter> {
+  late final Future<PackageInfo> _packageInfo = PackageInfo.fromPlatform();
   static const _license = 'MIT';
 
   @override
@@ -477,10 +483,19 @@ class _HomeFooter extends StatelessWidget {
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-        child: Text(
-          '版本 $_version · 开源协议：$_license',
-          textAlign: TextAlign.center,
-          style: style,
+        child: FutureBuilder<PackageInfo>(
+          future: _packageInfo,
+          builder: (context, snapshot) {
+            final info = snapshot.data;
+            final version = info == null
+                ? ''
+                : '版本 ${info.version}${info.buildNumber.isEmpty ? '' : '+${info.buildNumber}'} · ';
+            return Text(
+              '$version开源协议：$_license',
+              textAlign: TextAlign.center,
+              style: style,
+            );
+          },
         ),
       ),
     );
