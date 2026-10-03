@@ -8,7 +8,7 @@ fuckssj 是一个本地优先的记账 App，用来继续使用已有的随手�
 
 - 多账本管理：创建空白账本、导入账本、打开已有账本、重命名、备注、导出和删除。
 - 随手记备份导入：支持从随手记本地备份导出的 `.kbf` 文件创建账本。
-- SQLite 导入：支持导入 `.sqlite`、`.sqlite3`、`.db`、`.db3` 文件。
+- SQLite 导入：支持导入 `.sqlite`、`.sqlite3`、`.db`、`.db3` 文件；会自动修复随手记 iOS 导出文件中已替换的 SQLite 文件头，并在校验通过后导入。
 - 首页看板：显示今天、本周、本月、本年收入和支出；外币流水会按本地汇率缓存折算为人民币后汇总。
 - 流水查询：按日期、账户、币种、分类、收入/支出、金额范围和备注关键词筛选。
 - 查询汇总：查询结果页提供可展开的汇总表，列出所有非零汇总项；汇总内容较长时可在面板内滚动查看。
@@ -36,7 +36,7 @@ fuckssj 是一个本地优先的记账 App，用来继续使用已有的随手�
 
 iOS 版本通过 [GitHub Releases](https://github.com/Huaqiang-Liu/fuckssj/releases/latest) 提供用于自签侧载的 `.ipa` 文件，不通过 App Store 或 TestFlight 分发。IPA 为真机 Release 构建，未附带分发签名，需要使用自己的 Apple ID 或开发者证书签名后安装。
 
-1. 在最新 Release 中下载 `fuckssj-v1.0.1+4-unsigned.ipa`，后续版本选择对应版本的 IPA 文件。
+1. 在最新 Release 中下载 `fuckssj-v1.1.0+0-unsigned.ipa`，后续版本选择对应版本的 IPA 文件。
 2. 在电脑上安装 [Sideloadly](https://sideloadly.io/) 或按 [AltStore Classic 官方教程](https://faq.altstore.io/) 配置侧载工具。这些工具提供 macOS 和 Windows 安装方式，无需自行安装 Flutter 或编译源码。
 3. 将 iPhone 或 iPad 连接到电脑并信任电脑，在侧载工具中选择设备、导入 IPA，再按工具提示使用自己的 Apple ID 完成签名和安装。已有开发者证书的用户也可以使用支持该证书的工具重签 IPA。
 4. 如系统提示，按工具教程在设备设置中信任开发者并启用开发者模式，然后打开 App。
@@ -80,6 +80,10 @@ iOS 对文件访问采用系统文件选择器和 App 沙盒机制：导入账�
 4. 在 fuckssj 中选择该 `.kbf` 文件导入。
 
 `.kbf` 文件本质上是压缩包，里面包含账本数据库。fuckssj 会在 App 内完成解包、恢复、校验和导入流程。
+
+### 从 iOS 解压出的 SQLite 文件导入
+
+随手记 iOS 导出的压缩包可以直接解压；其中的 SQLite 文件可能使用随手记的替换文件头。选择“从 SQLite 创建”并导入该文件即可，fuckssj 会识别该文件头、恢复标准 SQLite 文件头并执行完整性校验。原始文件不会被修改。
 
 ## 使用文档
 
