@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -48,8 +49,20 @@ class LedgerRepository {
       throw ArgumentError('SQLite file does not exist: $sourcePath');
     }
 
+    final recovery = SuiShouJiBackupRecovery();
+    final sourceHeader = await _readFilePrefix(
+      source,
+      SuiShouJiBackupRecovery.obscuredSqliteHeader.length,
+    );
+    final recovered = recovery.hasObscuredSqliteHeader(sourceHeader)
+        ? recovery.recoverSqlite(await source.readAsBytes())
+        : null;
     final destination = await _newLedgerFile();
-    await source.copy(destination.path);
+    if (recovered == null) {
+      await source.copy(destination.path);
+    } else {
+      await destination.writeAsBytes(recovered, flush: true);
+    }
     await migrateLedger(destination.path);
     await _registerLedger(
       name: name,
@@ -282,6 +295,15 @@ class LedgerRepository {
 
     final timestamp = DateTime.now().toUtc().millisecondsSinceEpoch;
     return File(p.join(directory.path, 'ledger_$timestamp.sqlite'));
+  }
+
+  Future<Uint8List> _readFilePrefix(File file, int length) async {
+    final handle = await file.open();
+    try {
+      return await handle.read(length);
+    } finally {
+      await handle.close();
+    }
   }
 
   Future<File> _storeFile() async {

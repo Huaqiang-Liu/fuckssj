@@ -8,6 +8,36 @@ class SuiShouJiBackupRecovery {
   static final Uint8List sqliteHeader = Uint8List.fromList(
     'SQLite format 3\u0000'.codeUnits,
   );
+  static final Uint8List obscuredSqliteHeader = Uint8List.fromList(const [
+    0x25,
+    0x24,
+    0x5e,
+    0x23,
+    0x26,
+    0x21,
+    0x40,
+    0x5f,
+    0x40,
+    0x2d,
+    0x20,
+    0x2d,
+    0x21,
+    0x46,
+    0xff,
+    0x00,
+  ]);
+
+  bool hasObscuredSqliteHeader(Uint8List data) {
+    if (data.length < obscuredSqliteHeader.length) {
+      return false;
+    }
+    for (var index = 0; index < obscuredSqliteHeader.length; index++) {
+      if (data[index] != obscuredSqliteHeader[index]) {
+        return false;
+      }
+    }
+    return true;
+  }
 
   Uint8List recoverSqlite(Uint8List backupBytes) {
     final candidates = _readCandidates(backupBytes);
