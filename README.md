@@ -7,6 +7,7 @@ fuckssj 是一个本地优先的记账 App，用来继续使用已有的随手�
 ## 当前能力
 
 - 多账本管理：创建空白账本、导入账本、打开已有账本、重命名、备注、导出和删除。
+- 账本合并：将临时导入的账本 B 按独立日期范围合并到现有账本 A，同时合并流水、账户、收支分类和币种。
 - 随手记备份导入：支持从随手记本地备份导出的 `.kbf` 文件创建账本。
 - SQLite 导入：支持导入 `.sqlite`、`.sqlite3`、`.db`、`.db3` 文件；会自动修复随手记 iOS 导出文件中已替换的 SQLite 文件头，并在校验通过后导入。
 - 首页看板：显示今天、本周、本月、本年收入和支出；外币流水会按本地汇率缓存折算为人民币后汇总。
@@ -89,6 +90,18 @@ iOS 对文件访问采用系统文件选择器和 App 沙盒机制：导入账�
 
 - [App 使用流程](docs/app_ui_flow.md)
 - [平台与数据说明](docs/platform_data.md)
+- [开发环境与 Android 模拟器工作流](docs/development_environment.md)
+- [账本合并规则与审查样本](docs/ledger_merge.md)
+
+## 开发
+
+Android 开发使用独立于 Android Studio 的官方模拟器。公共安装、启动、测试、截图和日志脚本位于 `D:\softwares\android-emulator-workflow`，详细命令见开发环境文档。
+
+```powershell
+cd app
+flutter test
+flutter test integration_test -d emulator-5554
+```
 
 ## License
 

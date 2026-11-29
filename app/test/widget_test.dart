@@ -27,6 +27,7 @@ void main() {
           onEditLedgerNote: (_) {},
           onExportLedger: (_) {},
           onDeleteLedger: (_) {},
+          onMergeLedger: (_) {},
           onPendingFeature: (_) {},
         ),
       ),

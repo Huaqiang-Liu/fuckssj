@@ -13,10 +13,12 @@ import '../../app/app_snack_bar.dart';
 import '../../data/app_settings_store.dart';
 import '../../data/exchange_rate_store.dart';
 import '../../data/ledger_configuration_store.dart';
+import '../../data/ledger_merge_service.dart';
 import '../../data/ledger_repository.dart';
 import '../../data/ledger_transaction_repository.dart';
 import '../../importer/ledger_snapshot.dart';
 import '../../importer/suishouji_importer.dart';
+import 'ledger_merge_page.dart';
 
 class LedgerHomePage extends StatefulWidget {
   const LedgerHomePage({super.key});
@@ -277,6 +279,7 @@ class _LedgerHomePageState extends State<LedgerHomePage> {
       onEditLedgerNote: _editLedgerNote,
       onExportLedger: _exportLedger,
       onDeleteLedger: _deleteLedger,
+      onMergeLedger: _mergeLedger,
       onPendingFeature: _showPendingFeature,
     );
   }
@@ -379,6 +382,38 @@ class _LedgerHomePageState extends State<LedgerHomePage> {
       }
     }
   }
+
+  Future<void> _mergeLedger(LedgerInfo ledger) async {
+    try {
+      final configurationFile = await _ledgerRepository
+          .ensureLedgerConfiguration(ledger);
+      if (!mounted) {
+        return;
+      }
+      final target = ledger.copyWith(configurationPath: configurationFile.path);
+      final result = await Navigator.of(context).push<LedgerMergeResult>(
+        MaterialPageRoute(
+          builder: (context) => LedgerMergePage(target: target),
+        ),
+      );
+      if (result == null || !mounted) {
+        return;
+      }
+      if (mounted) {
+        showAppSnackBar(
+          context,
+          '合并完成：共 ${result.totalTransactionCount} 笔；'
+          'A 选中 ${result.targetSelectedCount} 笔，'
+          'B 选中 ${result.sourceSelectedCount} 笔，'
+          '去重 ${result.duplicateCount} 笔',
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        showAppSnackBar(context, '合并账本失败：$error');
+      }
+    }
+  }
 }
 
 class HomePage extends StatelessWidget {
@@ -395,6 +430,7 @@ class HomePage extends StatelessWidget {
     required this.onEditLedgerNote,
     required this.onExportLedger,
     required this.onDeleteLedger,
+    required this.onMergeLedger,
     required this.onPendingFeature,
   });
 
@@ -409,6 +445,7 @@ class HomePage extends StatelessWidget {
   final ValueChanged<LedgerInfo> onEditLedgerNote;
   final ValueChanged<LedgerInfo> onExportLedger;
   final ValueChanged<LedgerInfo> onDeleteLedger;
+  final ValueChanged<LedgerInfo> onMergeLedger;
   final ValueChanged<String> onPendingFeature;
 
   @override
@@ -444,6 +481,7 @@ class HomePage extends StatelessWidget {
                   onEditNote: () => onEditLedgerNote(ledger),
                   onExport: () => onExportLedger(ledger),
                   onDelete: () => onDeleteLedger(ledger),
+                  onMerge: () => onMergeLedger(ledger),
                   onPendingFeature: onPendingFeature,
                 ),
               const SizedBox(height: 24),
@@ -4600,6 +4638,7 @@ class _LedgerListTile extends StatelessWidget {
     required this.onEditNote,
     required this.onExport,
     required this.onDelete,
+    required this.onMerge,
     required this.onPendingFeature,
   });
 
@@ -4611,6 +4650,7 @@ class _LedgerListTile extends StatelessWidget {
   final VoidCallback onEditNote;
   final VoidCallback onExport;
   final VoidCallback onDelete;
+  final VoidCallback onMerge;
   final ValueChanged<String> onPendingFeature;
 
   @override
@@ -4648,6 +4688,9 @@ class _LedgerListTile extends StatelessWidget {
               case 'export':
                 onExport();
                 return;
+              case 'merge':
+                onMerge();
+                return;
               case 'delete':
                 onDelete();
                 return;
@@ -4659,6 +4702,7 @@ class _LedgerListTile extends StatelessWidget {
             PopupMenuItem(value: 'rename', child: Text('重命名')),
             PopupMenuItem(value: 'note', child: Text('编辑备注')),
             PopupMenuItem(value: 'export', child: Text('导出账本')),
+            PopupMenuItem(value: 'merge', child: Text('合并账本')),
             PopupMenuItem(value: 'delete', child: Text('删除账本')),
           ],
         ),
