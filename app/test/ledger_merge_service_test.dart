@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fuckssj/src/data/ledger_merge_service.dart';
 import 'package:fuckssj/src/data/ledger_repository.dart';
 import 'package:fuckssj/src/importer/ledger_snapshot.dart';
+import 'package:fuckssj/src/importer/suishouji_backup_recovery.dart';
 import 'package:fuckssj/src/importer/suishouji_importer.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
@@ -30,6 +31,54 @@ void main() {
     if (tempDir.existsSync()) {
       await tempDir.delete(recursive: true);
     }
+  });
+
+  test('restores a SuiShouJi SQLite header on the staged copy', () async {
+    final source = File(p.join(tempDir.path, 'suishouji.sqlite'));
+    final db = sqlite3.open(source.path);
+    try {
+      db.execute("create table source_marker as select 'kept' as value");
+    } finally {
+      db.dispose();
+    }
+    final obscuredHeader = SuiShouJiBackupRecovery.obscuredSqliteHeader;
+    final original = source.readAsBytesSync()
+      ..setRange(0, obscuredHeader.length, obscuredHeader);
+    source.writeAsBytesSync(original, flush: true);
+
+    final service = LedgerMergeService();
+    final staged = await service.importSqliteSource(sourcePath: source.path);
+    final restored = sqlite3.open(staged.databasePath);
+    try {
+      expect(
+        restored.select('select value from source_marker').single['value'],
+        'kept',
+      );
+    } finally {
+      restored.dispose();
+    }
+    expect(await source.readAsBytes(), original);
+  });
+
+  test('cleans only temporary merge inputs and their configurations', () async {
+    final service = LedgerMergeService();
+    final ledger = await LedgerRepository().createEmptyLedger(name: '现有账本');
+    final source = await service.createBlankSource(name: '临时账本');
+    final configDirectory = p.dirname(source.configurationPath);
+    final orphan = await File(
+      p.join(configDirectory, 'merge_123.json'),
+    ).writeAsString('{}');
+    final saved = (await LedgerRepository().loadStoreState()).ledgers.single;
+    final savedConfig = File(saved.configurationPath!);
+
+    await service.cleanupAbandonedSources();
+    await service.cleanupAbandonedSources();
+
+    expect(File(source.databasePath).existsSync(), isFalse);
+    expect(File(source.configurationPath).existsSync(), isFalse);
+    expect(orphan.existsSync(), isFalse);
+    expect(ledger.existsSync(), isTrue);
+    expect(savedConfig.existsSync(), isTrue);
   });
 
   test('merges unions, remaps collisions and is idempotent', () async {

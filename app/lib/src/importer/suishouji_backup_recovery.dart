@@ -27,6 +27,22 @@ class SuiShouJiBackupRecovery {
     0x00,
   ]);
 
+  Future<void> copySqlite(File source, File destination) async {
+    final handle = await source.open();
+    final Uint8List header;
+    try {
+      header = await handle.read(obscuredSqliteHeader.length);
+    } finally {
+      await handle.close();
+    }
+    if (hasObscuredSqliteHeader(header)) {
+      final recovered = recoverSqlite(await source.readAsBytes());
+      await destination.writeAsBytes(recovered, flush: true);
+    } else {
+      await source.copy(destination.path);
+    }
+  }
+
   bool hasObscuredSqliteHeader(Uint8List data) {
     if (data.length < obscuredSqliteHeader.length) {
       return false;

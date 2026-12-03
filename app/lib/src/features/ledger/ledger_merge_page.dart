@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:sqlite3/sqlite3.dart' show SqliteException;
 
 import '../../data/ledger_merge_service.dart';
 import '../../data/ledger_repository.dart';
@@ -112,23 +113,55 @@ class _LedgerMergePageState extends State<LedgerMergePage> {
     if (name == null || !mounted) {
       return;
     }
-    final result = await FilePicker.platform.pickFiles(
-      type: Platform.isIOS ? FileType.any : FileType.custom,
-      allowedExtensions: Platform.isIOS ? null : extensions,
-      withData: false,
-    );
-    final path = result?.files.single.path;
-    if (path == null) {
-      return;
+    while (mounted) {
+      final FilePickerResult? result;
+      try {
+        result = await FilePicker.platform.pickFiles(
+          type: Platform.isIOS ? FileType.any : FileType.custom,
+          allowedExtensions: Platform.isIOS ? null : extensions,
+          withData: false,
+        );
+      } catch (error) {
+        debugPrint('Unable to select a merge source: $error');
+        if (mounted) {
+          setState(() => _errorMessage = '无法打开文件选择器，请重试。');
+        }
+        return;
+      }
+
+      final file = result?.files.single;
+      final path = file?.path;
+      if (file == null || path == null || !mounted) {
+        return;
+      }
+      if (_hasExtension(file.name, extensions)) {
+        await _prepareSource(() => loader(path, name));
+        return;
+      }
+
+      final retry = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('文件类型不匹配'),
+          content: Text(
+            '请选择 ${extensions.map((value) => '.$value').join('、')} 文件。',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('重新选择文件'),
+            ),
+          ],
+        ),
+      );
+      if (retry != true) {
+        return;
+      }
     }
-    if (Platform.isIOS && !_hasExtension(path, extensions)) {
-      setState(() {
-        _errorMessage =
-            '请选择 ${extensions.map((value) => '.$value').join('、')} 文件';
-      });
-      return;
-    }
-    await _prepareSource(() => loader(path, name));
   }
 
   Future<void> _prepareSource(
@@ -168,7 +201,11 @@ class _LedgerMergePageState extends State<LedgerMergePage> {
         return;
       }
       setState(() {
-        _errorMessage = '准备账本 B 失败：$error';
+        _errorMessage = switch (error) {
+          SqliteException() || FormatException() =>
+            '无法读取账本 B，请确认文件是有效的 SQLite 账本或 KBF 备份。',
+          _ => '无法准备账本 B，请检查文件后重试。',
+        };
         _busy = false;
       });
     }

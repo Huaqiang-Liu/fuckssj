@@ -78,7 +78,7 @@ class LedgerMergeService {
     final staged = await _newStagingDirectory();
     final databasePath = p.join(staged.path, 'source.sqlite');
     try {
-      await source.copy(databasePath);
+      await SuiShouJiBackupRecovery().copySqlite(source, File(databasePath));
       await LedgerRepository().migrateLedger(databasePath);
       return await _finishSource(
         staged,
@@ -149,17 +149,44 @@ class LedgerMergeService {
   }
 
   Future<Directory> _newStagingDirectory() async {
-    final root = await getApplicationDocumentsDirectory();
+    final ledgers = await _ledgersDirectory();
     final directory = Directory(
       p.join(
-        root.path,
-        'ledgers',
+        ledgers.path,
         'merge-sources',
         'merge_${DateTime.now().toUtc().microsecondsSinceEpoch}',
       ),
     );
     await directory.create(recursive: true);
     return directory;
+  }
+
+  Future<Directory> _ledgersDirectory() async {
+    final root = await getApplicationDocumentsDirectory();
+    return Directory(p.join(root.path, 'ledgers'));
+  }
+
+  /// Run once at process startup, before any merge wizard can stage a source.
+  Future<void> cleanupAbandonedSources() async {
+    final ledgers = await _ledgersDirectory();
+    final sources = Directory(p.join(ledgers.path, 'merge-sources'));
+    final sourceName = RegExp(r'^merge_[0-9]+$');
+    if (await sources.exists()) {
+      await for (final entry in sources.list(followLinks: false)) {
+        if (entry is Directory && sourceName.hasMatch(p.basename(entry.path))) {
+          await entry.delete(recursive: true);
+        }
+      }
+    }
+    final configs = Directory(p.join(ledgers.path, 'configs'));
+    final configName = RegExp(r'^merge_[0-9]+\.json$');
+    if (await configs.exists()) {
+      await for (final entry in configs.list(followLinks: false)) {
+        if (entry is File && configName.hasMatch(p.basename(entry.path))) {
+          await entry.delete();
+        }
+      }
+    }
   }
 
   String _sourceName(String? name, String path) {

@@ -1,10 +1,30 @@
+import 'dart:io';
+
 import 'package:fuckssj/main.dart' as app;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:fuckssj/src/data/ledger_merge_service.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('startup clears a source left by an interrupted merge wizard', (
+    tester,
+  ) async {
+    final source = await LedgerMergeService().createBlankSource(
+      name: '上次退出留下的账本 B',
+    );
+    final database = File(source.databasePath);
+    final configuration = File(source.configurationPath);
+    expect(database.existsSync(), isTrue);
+    expect(configuration.existsSync(), isTrue);
+
+    await app.main();
+    await tester.pumpAndSettle();
+    expect(database.existsSync(), isFalse);
+    expect(configuration.existsSync(), isFalse);
+  });
 
   testWidgets('creates A, merges a temporary blank B and returns home', (
     tester,
