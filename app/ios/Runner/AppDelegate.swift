@@ -41,8 +41,10 @@ import UIKit
           }
         }
         do {
+          // iOS 上通过文档选择器授权的 URL 生成的书签默认即安全作用域书签；
+          // .withSecurityScope 仅 macOS 可用。
           let data = try url.bookmarkData(
-            options: .withSecurityScope,
+            options: [],
             includingResourceValuesForKeys: nil,
             relativeTo: nil
           )
@@ -61,7 +63,7 @@ import UIKit
           var stale = false
           let url = try URL(
             resolvingBookmarkData: data,
-            options: .withSecurityScope,
+            options: [],
             relativeTo: nil,
             bookmarkDataIsStale: &stale
           )
