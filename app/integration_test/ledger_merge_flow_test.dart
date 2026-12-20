@@ -41,6 +41,19 @@ void main() {
       await _pumpUntil(tester, () => find.text('创建空白账本').evaluate().isNotEmpty);
     }
 
+    // 首次启动可能出现“从备份恢复”提示，先关闭。
+    for (var attempt = 0; attempt < 20; attempt++) {
+      await tester.pump(const Duration(milliseconds: 100));
+      if (find
+          .byKey(const ValueKey('restore-prompt-skip'))
+          .evaluate()
+          .isNotEmpty) {
+        await tester.tap(find.byKey(const ValueKey('restore-prompt-skip')));
+        await tester.pumpAndSettle();
+        break;
+      }
+    }
+
     final suffix = DateTime.now().microsecondsSinceEpoch;
     final targetName = '合并测试A-$suffix';
     final sourceName = '临时B-$suffix';
@@ -122,3 +135,4 @@ Future<void> _pumpUntil(WidgetTester tester, bool Function() condition) async {
   }
   throw StateError('Timed out waiting for the expected app state.');
 }
+

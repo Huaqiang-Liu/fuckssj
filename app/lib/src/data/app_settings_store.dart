@@ -66,15 +66,48 @@ class AppSettings {
   const AppSettings({
     this.themeMode = ThemeMode.system,
     this.fontSizeBias = 0,
+    this.backupFolder,
+    this.backupFolderLabel,
+    this.backupBookmark,
+    this.backupPromptDismissed = false,
   });
 
   final ThemeMode themeMode;
   final int fontSizeBias;
 
-  AppSettings copyWith({ThemeMode? themeMode, int? fontSizeBias}) {
+  /// 备份文件夹位置：Android 为 SAF tree URI，iOS 为目录路径。
+  final String? backupFolder;
+
+  /// 备份文件夹的展示名称。
+  final String? backupFolderLabel;
+
+  /// iOS 安全书签（base64），用于 App 重启后保持文件夹访问。
+  final String? backupBookmark;
+
+  /// 首次启动的“从备份恢复”提示是否已经展示过。
+  final bool backupPromptDismissed;
+
+  AppSettings copyWith({
+    ThemeMode? themeMode,
+    int? fontSizeBias,
+    String? backupFolder,
+    String? backupFolderLabel,
+    String? backupBookmark,
+    bool? backupPromptDismissed,
+    bool clearBackup = false,
+  }) {
     return AppSettings(
       themeMode: themeMode ?? this.themeMode,
       fontSizeBias: fontSizeBias ?? this.fontSizeBias,
+      backupFolder: clearBackup ? null : (backupFolder ?? this.backupFolder),
+      backupFolderLabel: clearBackup
+          ? null
+          : (backupFolderLabel ?? this.backupFolderLabel),
+      backupBookmark: clearBackup
+          ? null
+          : (backupBookmark ?? this.backupBookmark),
+      backupPromptDismissed:
+          backupPromptDismissed ?? this.backupPromptDismissed,
     );
   }
 
@@ -88,6 +121,10 @@ class AppSettings {
   Map<String, Object?> toJson() => {
     'themeMode': themeMode.name,
     'fontSizeBias': fontSizeBias.clamp(0, 3).toInt(),
+    'backupFolder': backupFolder,
+    'backupFolderLabel': backupFolderLabel,
+    'backupBookmark': backupBookmark,
+    'backupPromptDismissed': backupPromptDismissed,
   };
 
   factory AppSettings.fromJson(Map<String, Object?> json) {
@@ -99,6 +136,10 @@ class AppSettings {
         orElse: () => ThemeMode.system,
       ),
       fontSizeBias: bias is int ? bias.clamp(0, 3).toInt() : 0,
+      backupFolder: json['backupFolder'] as String?,
+      backupFolderLabel: json['backupFolderLabel'] as String?,
+      backupBookmark: json['backupBookmark'] as String?,
+      backupPromptDismissed: json['backupPromptDismissed'] as bool? ?? false,
     );
   }
 }

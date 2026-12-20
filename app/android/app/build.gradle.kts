@@ -58,6 +58,13 @@ kotlin {
     }
 }
 
+dependencies {
+    // SAF 目录树读写（同步备份）。
+    implementation("androidx.documentfile:documentfile:1.0.1")
+}
+
 flutter {
     source = "../.."
 }
+
+

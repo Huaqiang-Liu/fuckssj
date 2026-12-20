@@ -5,12 +5,15 @@ import 'dart:math' as math;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:sqlite3/sqlite3.dart' hide Row;
 
 import '../../app/app_snack_bar.dart';
+import '../../core/amount_expression.dart';
 import '../../data/app_settings_store.dart';
+import '../../data/backup_service.dart';
 import '../../data/exchange_rate_store.dart';
 import '../../data/ledger_configuration_store.dart';
 import '../../data/ledger_merge_service.dart';
@@ -18,6 +21,7 @@ import '../../data/ledger_repository.dart';
 import '../../data/ledger_transaction_repository.dart';
 import '../../importer/ledger_snapshot.dart';
 import '../../importer/suishouji_importer.dart';
+import 'backup_settings_page.dart';
 import 'ledger_merge_page.dart';
 
 class LedgerHomePage extends StatefulWidget {
@@ -63,6 +67,80 @@ class _LedgerHomePageState extends State<LedgerHomePage> {
         snapshot: await _importer.load(ledger.path),
       );
     });
+    backupCoordinator.scheduleCheck();
+    await _maybePromptRestore();
+  }
+
+  Future<void> _maybePromptRestore() async {
+    if (!mounted || _storeState.ledgers.isNotEmpty) {
+      return;
+    }
+    if (!appSettingsController.loaded) {
+      await appSettingsController.load();
+    }
+    if (appSettingsController.settings.backupPromptDismissed) {
+      return;
+    }
+    await appSettingsController.update(
+      appSettingsController.settings.copyWith(backupPromptDismissed: true),
+    );
+    if (!mounted) {
+      return;
+    }
+    final restore = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('从备份恢复账本？'),
+        content: const Text(
+          '如果这是卸载重装后的首次打开，且之前设置过“同步备份”，'
+          '选择原备份文件夹即可自动恢复全部账本。\n\n'
+          '新用户或没有备份时，请选择“暂不”。',
+        ),
+        actions: [
+          TextButton(
+            key: const ValueKey('restore-prompt-skip'),
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('暂不，开始使用'),
+          ),
+          FilledButton(
+            key: const ValueKey('restore-prompt-restore'),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('选择备份文件夹'),
+          ),
+        ],
+      ),
+    );
+    if (restore == true && mounted) {
+      await _restoreFromBackup();
+    }
+  }
+
+  Future<void> _restoreFromBackup() async {
+    final result = await pickFolderAndRestore(context);
+    if (result == null || !mounted) {
+      return;
+    }
+    showAppSnackBar(
+      context,
+      '恢复完成：共 ${result.ledgerCount} 个账本、${result.restoredFiles} 个文件',
+    );
+    await _loadInitialLedger();
+  }
+
+  Future<void> _openBackupSettings() async {
+    final restored = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (context) => const BackupSettingsPage(),
+      ),
+    );
+    if (!mounted) {
+      return;
+    }
+    if (restored == true) {
+      await _loadInitialLedger();
+    } else {
+      await _refreshStoreState();
+    }
   }
 
   Future<void> _createBlankLedger() async {
@@ -233,6 +311,7 @@ class _LedgerHomePageState extends State<LedgerHomePage> {
         _snapshot = loaded.snapshot;
         _loading = false;
       });
+      backupCoordinator.scheduleCheck();
     } catch (error) {
       if (!mounted) {
         return;
@@ -281,6 +360,8 @@ class _LedgerHomePageState extends State<LedgerHomePage> {
       onDeleteLedger: _deleteLedger,
       onMergeLedger: _mergeLedger,
       onPendingFeature: _showPendingFeature,
+      onOpenBackup: _openBackupSettings,
+      onRestoreBackup: _restoreFromBackup,
     );
   }
 
@@ -292,6 +373,7 @@ class _LedgerHomePageState extends State<LedgerHomePage> {
     setState(() {
       _storeState = storeState;
     });
+    backupCoordinator.scheduleCheck();
   }
 
   Future<void> _renameLedger(LedgerInfo ledger) async {
@@ -399,6 +481,7 @@ class _LedgerHomePageState extends State<LedgerHomePage> {
       if (result == null || !mounted) {
         return;
       }
+      backupCoordinator.scheduleCheck();
       if (mounted) {
         showAppSnackBar(
           context,
@@ -432,6 +515,8 @@ class HomePage extends StatelessWidget {
     required this.onDeleteLedger,
     required this.onMergeLedger,
     required this.onPendingFeature,
+    this.onOpenBackup,
+    this.onRestoreBackup,
   });
 
   final LedgerStoreState storeState;
@@ -447,6 +532,8 @@ class HomePage extends StatelessWidget {
   final ValueChanged<LedgerInfo> onDeleteLedger;
   final ValueChanged<LedgerInfo> onMergeLedger;
   final ValueChanged<String> onPendingFeature;
+  final VoidCallback? onOpenBackup;
+  final VoidCallback? onRestoreBackup;
 
   @override
   Widget build(BuildContext context) {
@@ -467,7 +554,7 @@ class HomePage extends StatelessWidget {
               const SizedBox(height: 16),
             ],
             if (ledgers.isEmpty)
-              const _EmptyLedgerState()
+              _EmptyLedgerState(onRestore: onRestoreBackup)
             else ...[
               Text('已有账本', style: Theme.of(context).textTheme.titleMedium),
               const SizedBox(height: 8),
@@ -494,6 +581,23 @@ class HomePage extends StatelessWidget {
               onImportSqlite: onImportSqlite,
               onImportKbf: onImportKbf,
             ),
+            if (onOpenBackup != null) ...[
+              const SizedBox(height: 24),
+              Text('数据备份', style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                key: const ValueKey('home-backup-button'),
+                onPressed: onOpenBackup,
+                icon: const Icon(Icons.backup_outlined),
+                label: const Text('同步备份（全部账本）'),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                '指定一个应用外的文件夹，自动同步所有账本数据库；重装后可恢复。'
+                '单个账本的手动导出仍在账本菜单中。',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
           ],
         ),
       ),
@@ -1332,6 +1436,16 @@ class LedgerSettingsPage extends StatelessWidget {
               ),
             ),
             _SettingsTile(
+              icon: Icons.backup_outlined,
+              title: '同步备份',
+              subtitle: '备份到应用外文件夹，重装后可恢复',
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<bool>(
+                  builder: (context) => const BackupSettingsPage(),
+                ),
+              ),
+            ),
+            _SettingsTile(
               icon: Icons.category_outlined,
               title: '分类管理',
               subtitle: '当前账本独立维护',
@@ -1482,6 +1596,13 @@ class _TransactionEditPageState extends State<TransactionEditPage> {
   final _noteController = TextEditingController();
   final _amountFocusNode = FocusNode();
 
+  AmountExpressionResult _amountEvaluation = const AmountExpressionResult(
+    status: AmountExpressionStatus.empty,
+  );
+
+  bool get _showAmountResult =>
+      amountExpressionHasOperator(_amountController.text);
+
   late TransactionKind _kind;
   late DateTime _tradeTime;
   _TransactionChoice? _category;
@@ -1502,6 +1623,8 @@ class _TransactionEditPageState extends State<TransactionEditPage> {
     _currencyCode = record?.currencyCode ?? 'CNY';
     _category = _initialCategoryChoice(record);
     _account = _initialAccountChoice(record);
+    _amountController.addListener(_onAmountChanged);
+    _amountEvaluation = evaluateAmountExpression(_amountController.text);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && !_saving) {
         _amountFocusNode.requestFocus();
@@ -1562,20 +1685,35 @@ class _TransactionEditPageState extends State<TransactionEditPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
+                  flex: 5,
                   child: TextField(
+                    key: const ValueKey('amount-input'),
                     controller: _amountController,
                     focusNode: _amountFocusNode,
                     autofocus: true,
                     enabled: !_saving,
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
+                    keyboardType: TextInputType.text,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    inputFormatters: [
+                      FilteringTextInputFormatter.allow(
+                        amountExpressionAllowedChars,
+                      ),
+                    ],
                     decoration: const InputDecoration(
                       labelText: '金额',
+                      hintText: '数字或算式',
                       border: OutlineInputBorder(),
                     ),
                   ),
                 ),
+                if (_showAmountResult) ...[
+                  const SizedBox(width: 8),
+                  Expanded(
+                    flex: 4,
+                    child: _AmountResultBox(evaluation: _amountEvaluation),
+                  ),
+                ],
                 const SizedBox(width: 12),
                 SizedBox(
                   height: 56,
@@ -1595,6 +1733,12 @@ class _TransactionEditPageState extends State<TransactionEditPage> {
                   ),
                 ),
               ],
+            ),
+            const SizedBox(height: 8),
+            _AmountOperatorKeys(
+              enabled: !_saving,
+              onInsert: _insertAmountSymbol,
+              onBackspace: _backspaceAmount,
             ),
             const SizedBox(height: 12),
             _EditPickerTile(
@@ -1780,8 +1924,59 @@ class _TransactionEditPageState extends State<TransactionEditPage> {
     });
   }
 
+  void _onAmountChanged() {
+    setState(() {
+      _amountEvaluation = evaluateAmountExpression(_amountController.text);
+    });
+  }
+
+  void _insertAmountSymbol(String symbol) {
+    final value = _amountController.value;
+    final text = value.text;
+    final selection = value.selection;
+    final start = selection.isValid ? selection.start : text.length;
+    final end = selection.isValid ? selection.end : text.length;
+    final newText = text.replaceRange(start, end, symbol);
+    _amountController.value = value.copyWith(
+      text: newText,
+      selection: TextSelection.collapsed(offset: start + symbol.length),
+      composing: TextRange.empty,
+    );
+    _amountFocusNode.requestFocus();
+  }
+
+  void _backspaceAmount() {
+    final value = _amountController.value;
+    final text = value.text;
+    final selection = value.selection;
+    if (selection.isValid && !selection.isCollapsed) {
+      _insertAmountSymbol('');
+      return;
+    }
+    final cursor = selection.isValid ? selection.start : text.length;
+    if (cursor == 0) {
+      return;
+    }
+    final newText = text.replaceRange(cursor - 1, cursor, '');
+    _amountController.value = value.copyWith(
+      text: newText,
+      selection: TextSelection.collapsed(offset: cursor - 1),
+      composing: TextRange.empty,
+    );
+    _amountFocusNode.requestFocus();
+  }
+
   Future<void> _save() async {
-    final amountText = _amountController.text.trim();
+    final rawAmount = _amountController.text.trim();
+    var amountText = rawAmount;
+    if (amountExpressionHasOperator(rawAmount)) {
+      final evaluation = evaluateAmountExpression(rawAmount);
+      if (!evaluation.hasValue) {
+        showAppSnackBar(context, evaluation.error ?? '金额表达式无效');
+        return;
+      }
+      amountText = formatAmountValue(evaluation.value!);
+    }
     final amount = double.tryParse(amountText);
     if (amount == null || amount <= 0) {
       showAppSnackBar(context, '金额必须是大于 0 的数字');
@@ -1825,6 +2020,7 @@ class _TransactionEditPageState extends State<TransactionEditPage> {
       } catch (_) {
         // 最近使用只是输入辅助，不能影响流水保存结果。
       }
+      backupCoordinator.scheduleCheck();
       if (mounted) {
         Navigator.of(context).pop(true);
       }
@@ -1871,6 +2067,7 @@ class _TransactionEditPageState extends State<TransactionEditPage> {
     });
     try {
       await LedgerTransactionRepository().delete(widget.ledger.path, record.id);
+      backupCoordinator.scheduleCheck();
       if (mounted) {
         Navigator.of(context).pop(true);
       }
@@ -1894,6 +2091,102 @@ LedgerTransactionChoice _toLedgerTransactionChoice(_TransactionChoice choice) {
     sqliteId: choice.sqliteId,
     parent: parent == null ? null : _toLedgerTransactionChoice(parent),
   );
+}
+
+class _AmountResultBox extends StatelessWidget {
+  const _AmountResultBox({required this.evaluation});
+
+  final AmountExpressionResult evaluation;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final hasValue = evaluation.hasValue;
+    return Container(
+      key: const ValueKey('amount-result-box'),
+      constraints: const BoxConstraints(minHeight: 56),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: hasValue ? scheme.secondaryContainer : scheme.errorContainer,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: hasValue ? scheme.outlineVariant : scheme.error,
+        ),
+      ),
+      child: Text(
+        evaluation.displayText,
+        key: const ValueKey('amount-result-text'),
+        textAlign: TextAlign.center,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontSize: 14,
+          fontWeight: hasValue ? FontWeight.w600 : FontWeight.normal,
+          color: hasValue
+              ? scheme.onSecondaryContainer
+              : scheme.onErrorContainer,
+        ),
+      ),
+    );
+  }
+}
+
+class _AmountOperatorKeys extends StatelessWidget {
+  const _AmountOperatorKeys({
+    required this.enabled,
+    required this.onInsert,
+    required this.onBackspace,
+  });
+
+  final bool enabled;
+  final ValueChanged<String> onInsert;
+  final VoidCallback onBackspace;
+
+  @override
+  Widget build(BuildContext context) {
+    return Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      children: [
+        for (final symbol in const ['+', '-', '×', '÷', '(', ')'])
+          _OperatorKey(
+            label: symbol,
+            enabled: enabled,
+            onTap: () => onInsert(symbol),
+          ),
+        _OperatorKey(label: '⌫', enabled: enabled, onTap: onBackspace),
+      ],
+    );
+  }
+}
+
+class _OperatorKey extends StatelessWidget {
+  const _OperatorKey({
+    required this.label,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 44,
+      height: 36,
+      child: OutlinedButton(
+        onPressed: enabled ? onTap : null,
+        style: OutlinedButton.styleFrom(
+          padding: EdgeInsets.zero,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
+        child: Text(label, style: const TextStyle(fontSize: 16)),
+      ),
+    );
+  }
 }
 
 class _EditPickerTile extends StatelessWidget {
@@ -2854,6 +3147,7 @@ Future<Map<String, Object?>> _loadLedgerConfig(LedgerInfo ledger) async {
     final storedConfig = _ledgerConfigForStorage(normalized);
     if (jsonEncode(storedConfig) != jsonEncode(json)) {
       await file.writeAsString(jsonEncode(storedConfig), flush: true);
+      backupCoordinator.scheduleCheck();
     }
     return {
       ...normalized,
@@ -2873,6 +3167,7 @@ Future<void> _saveLedgerConfig(
   await File(
     path,
   ).writeAsString(jsonEncode(_ledgerConfigForStorage(config)), flush: true);
+  backupCoordinator.scheduleCheck();
 }
 
 Future<void> _recordRecentCategoryUsage(
@@ -4617,13 +4912,35 @@ class _StartupLoadingPage extends StatelessWidget {
 }
 
 class _EmptyLedgerState extends StatelessWidget {
-  const _EmptyLedgerState();
+  const _EmptyLedgerState({this.onRestore});
+
+  final VoidCallback? onRestore;
 
   @override
   Widget build(BuildContext context) {
-    return const Padding(
-      padding: EdgeInsets.symmetric(vertical: 32),
-      child: Center(child: Text('创建或导入一个账本开始使用。')),
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 32),
+      child: Center(
+        child: Column(
+          children: [
+            const Text('创建或导入一个账本开始使用。'),
+            if (onRestore != null) ...[
+              const SizedBox(height: 16),
+              OutlinedButton.icon(
+                key: const ValueKey('empty-restore-entry'),
+                onPressed: onRestore,
+                icon: const Icon(Icons.settings_backup_restore),
+                label: const Text('从备份文件夹恢复'),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                '重装后选择之前的备份文件夹即可恢复全部账本',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+          ],
+        ),
+      ),
     );
   }
 }
@@ -6526,3 +6843,7 @@ String _formatAmount(double amount) => amount.toStringAsFixed(2);
 void _showPendingFeature(BuildContext context, String featureName) {
   showAppSnackBar(context, '$featureName 将在后续迭代实现');
 }
+
+
+
+
