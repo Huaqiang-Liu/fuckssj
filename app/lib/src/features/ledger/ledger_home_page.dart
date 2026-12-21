@@ -1692,9 +1692,9 @@ class _TransactionEditPageState extends State<TransactionEditPage> {
                     focusNode: _amountFocusNode,
                     autofocus: true,
                     enabled: !_saving,
-                    keyboardType: TextInputType.text,
-                    autocorrect: false,
-                    enableSuggestions: false,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
                     inputFormatters: [
                       FilteringTextInputFormatter.allow(
                         amountExpressionAllowedChars,
@@ -6843,6 +6843,7 @@ String _formatAmount(double amount) => amount.toStringAsFixed(2);
 void _showPendingFeature(BuildContext context, String featureName) {
   showAppSnackBar(context, '$featureName 将在后续迭代实现');
 }
+
 
 
 
