@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:sqlite3/sqlite3.dart';
 
 import 'app_settings_store.dart';
 import 'backup_storage.dart';
@@ -126,7 +127,9 @@ class BackupService {
         final name = p.basename(entity.path);
         if (name == _storeFileName ||
             name == _ratesFileName ||
-            name.endsWith('.sqlite')) {
+            name.endsWith('.sqlite') ||
+            name.endsWith('.sqlite-wal') ||
+            name.endsWith('.sqlite-journal')) {
           files[name] = entity;
         }
       }
@@ -181,11 +184,36 @@ class BackupService {
     }
   }
 
+  /// 把 WAL 日志里的最新流水合并进主数据库文件，确保备份包含
+  /// 最近记账条目；单个账本失败不影响其它文件备份。
+  Future<void> _checkpointLedgers(Directory ledgersDir) async {
+    if (!ledgersDir.existsSync()) {
+      return;
+    }
+    for (final entity in ledgersDir.listSync()) {
+      if (entity is! File || !entity.path.endsWith('.sqlite')) {
+        continue;
+      }
+      try {
+        final db = sqlite3.open(entity.path);
+        try {
+          db.execute('pragma wal_checkpoint(TRUNCATE)');
+        } finally {
+          db.dispose();
+        }
+      } catch (_) {
+        // 打不开（损坏或被占用）时仍按原样备份数据库与日志文件。
+      }
+    }
+  }
+
   /// 镜像同步：只写变化的文件，删除本地已不存在的旧备份文件。
   Future<BackupSyncResult> sync({
     required BackupStorage storage,
     bool force = false,
   }) async {
+    final root = await _documentsRoot();
+    await _checkpointLedgers(Directory(p.join(root.path, 'ledgers')));
     final files = await collectLocalFiles();
     if (files.isEmpty) {
       return const BackupSyncResult(synced: false);
@@ -296,6 +324,8 @@ class BackupService {
         name == _settingsFileName ||
         name == _ratesFileName ||
         name.endsWith('.sqlite') ||
+        name.endsWith('.sqlite-wal') ||
+        name.endsWith('.sqlite-journal') ||
         (name.startsWith(_configPrefix) && name.endsWith('.json'));
   }
 

@@ -128,6 +128,12 @@ class LedgerConfigurationStore {
       final migrated = preferDatabase
           ? await _configurationFromDatabaseOrTemplate(databasePath)
           : await _loadDefaultTemplate();
+      // 旧版配置迁移重建时保留“最近使用”分类，
+      // 避免应用更新后用户又要重新记一遍。
+      final recent = decoded['recentCategories'];
+      if (recent is Map<String, Object?> && recent.isNotEmpty) {
+        migrated['recentCategories'] = recent;
+      }
       await file.writeAsString(jsonEncode(migrated), flush: true);
     } on FormatException {
       return;

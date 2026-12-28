@@ -69,6 +69,22 @@ class LedgerMergeService {
     );
   }
 
+  /// 失败清理：Windows 下文件句柄可能短暂未释放，删除重试；
+  /// 清理失败不应掩盖导入本身的异常。
+  Future<void> _deleteStagedQuietly(Directory staged) async {
+    for (var attempt = 0; attempt < 5; attempt++) {
+      try {
+        if (!staged.existsSync()) {
+          return;
+        }
+        await staged.delete(recursive: true);
+        return;
+      } catch (_) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+    }
+  }
+
   Future<LedgerMergeSource> importSqliteSource({
     required String sourcePath,
     String? name,
@@ -88,7 +104,7 @@ class LedgerMergeService {
         true,
       );
     } catch (_) {
-      if (staged.existsSync()) await staged.delete(recursive: true);
+      await _deleteStagedQuietly(staged);
       rethrow;
     }
   }
@@ -115,7 +131,7 @@ class LedgerMergeService {
         true,
       );
     } catch (_) {
-      if (staged.existsSync()) await staged.delete(recursive: true);
+      await _deleteStagedQuietly(staged);
       rethrow;
     }
   }
@@ -143,7 +159,7 @@ class LedgerMergeService {
         stagingDirectory: staged.path,
       );
     } catch (_) {
-      if (staged.existsSync()) await staged.delete(recursive: true);
+      await _deleteStagedQuietly(staged);
       rethrow;
     }
   }

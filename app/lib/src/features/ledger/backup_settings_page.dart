@@ -273,7 +273,8 @@ class _BackupSettingsPageState extends State<BackupSettingsPage> {
           padding: const EdgeInsets.all(16),
           children: [
             Text(
-              '选择一个应用文件夹之外的目录，账本数据库、分类配置和设置会在记账后自动同步进去，'
+              '选择一个应用文件夹之外的目录，账本数据库（含全部流水明细）、'
+              '分类配置（含最近使用分类）和设置会在记账后自动同步进去，'
               '删除应用或换机后可凭该文件夹恢复。',
               style: Theme.of(context).textTheme.bodyMedium,
             ),

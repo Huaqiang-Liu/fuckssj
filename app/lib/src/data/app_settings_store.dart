@@ -63,9 +63,14 @@ class AppSettingsStore {
 }
 
 class AppSettings {
+  static const int minRecentCategoryLimit = 6;
+  static const int maxRecentCategoryLimit = 12;
+  static const int defaultRecentCategoryLimit = 8;
+
   const AppSettings({
     this.themeMode = ThemeMode.system,
     this.fontSizeBias = 0,
+    this.recentCategoryLimit = defaultRecentCategoryLimit,
     this.backupFolder,
     this.backupFolderLabel,
     this.backupBookmark,
@@ -74,6 +79,9 @@ class AppSettings {
 
   final ThemeMode themeMode;
   final int fontSizeBias;
+
+  /// 记账后“最近使用”保留的分类数量（6–12）。
+  final int recentCategoryLimit;
 
   /// 备份文件夹位置：Android 为 SAF tree URI，iOS 为目录路径。
   final String? backupFolder;
@@ -90,6 +98,7 @@ class AppSettings {
   AppSettings copyWith({
     ThemeMode? themeMode,
     int? fontSizeBias,
+    int? recentCategoryLimit,
     String? backupFolder,
     String? backupFolderLabel,
     String? backupBookmark,
@@ -99,6 +108,7 @@ class AppSettings {
     return AppSettings(
       themeMode: themeMode ?? this.themeMode,
       fontSizeBias: fontSizeBias ?? this.fontSizeBias,
+      recentCategoryLimit: recentCategoryLimit ?? this.recentCategoryLimit,
       backupFolder: clearBackup ? null : (backupFolder ?? this.backupFolder),
       backupFolderLabel: clearBackup
           ? null
@@ -121,6 +131,9 @@ class AppSettings {
   Map<String, Object?> toJson() => {
     'themeMode': themeMode.name,
     'fontSizeBias': fontSizeBias.clamp(0, 3).toInt(),
+    'recentCategoryLimit': recentCategoryLimit
+        .clamp(minRecentCategoryLimit, maxRecentCategoryLimit)
+        .toInt(),
     'backupFolder': backupFolder,
     'backupFolderLabel': backupFolderLabel,
     'backupBookmark': backupBookmark,
@@ -130,7 +143,11 @@ class AppSettings {
   factory AppSettings.fromJson(Map<String, Object?> json) {
     final themeName = json['themeMode'] as String?;
     final bias = json['fontSizeBias'];
+    final limit = json['recentCategoryLimit'];
     return AppSettings(
+      recentCategoryLimit: limit is int
+          ? limit.clamp(minRecentCategoryLimit, maxRecentCategoryLimit).toInt()
+          : defaultRecentCategoryLimit,
       themeMode: ThemeMode.values.firstWhere(
         (mode) => mode.name == themeName,
         orElse: () => ThemeMode.system,

@@ -1591,10 +1591,22 @@ class TransactionEditPage extends StatefulWidget {
   State<TransactionEditPage> createState() => _TransactionEditPageState();
 }
 
-class _TransactionEditPageState extends State<TransactionEditPage> {
+class _TransactionEditPageState extends State<TransactionEditPage>
+    with WidgetsBindingObserver {
   final _amountController = TextEditingController();
   final _noteController = TextEditingController();
   final _amountFocusNode = FocusNode();
+  final _noteFocusNode = FocusNode();
+
+  // 键盘恢复策略：
+  // - 前台时键盘从可见变为收起（用户手动关闭或焦点离开输入框），
+  //   记为“不需要恢复”，切后台再回来也不重新弹出；
+  // - 切后台时系统强制收起键盘不算用户操作，回到前台时按记录恢复。
+  AppLifecycleState _lifecycleState = AppLifecycleState.resumed;
+  bool _keyboardVisible = false;
+  bool _restoreKeyboardOnResume = true;
+  bool _restoringKeyboard = false;
+  FocusNode? _keyboardFocusNode;
 
   AmountExpressionResult _amountEvaluation = const AmountExpressionResult(
     status: AmountExpressionStatus.empty,
@@ -1625,6 +1637,10 @@ class _TransactionEditPageState extends State<TransactionEditPage> {
     _account = _initialAccountChoice(record);
     _amountController.addListener(_onAmountChanged);
     _amountEvaluation = evaluateAmountExpression(_amountController.text);
+    _keyboardFocusNode = _amountFocusNode;
+    _amountFocusNode.addListener(_onFieldFocusChanged);
+    _noteFocusNode.addListener(_onFieldFocusChanged);
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && !_saving) {
         _amountFocusNode.requestFocus();
@@ -1634,10 +1650,94 @@ class _TransactionEditPageState extends State<TransactionEditPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _amountFocusNode.removeListener(_onFieldFocusChanged);
+    _noteFocusNode.removeListener(_onFieldFocusChanged);
     _amountController.dispose();
     _noteController.dispose();
     _amountFocusNode.dispose();
+    _noteFocusNode.dispose();
     super.dispose();
+  }
+
+  /// 键盘已弹出时在金额/备注之间切换焦点，viewInsets 不会变化，
+  /// 需要通过焦点监听更新“回前台时恢复键盘”的目标输入框。
+  void _onFieldFocusChanged() {
+    if (_amountFocusNode.hasFocus) {
+      _keyboardFocusNode = _amountFocusNode;
+    } else if (_noteFocusNode.hasFocus) {
+      _keyboardFocusNode = _noteFocusNode;
+    }
+  }
+
+  @override
+  void didChangeMetrics() {
+    if (_lifecycleState != AppLifecycleState.resumed) {
+      // 退后台时系统会先收起键盘、viewInsets 归零，这不是用户主动收起。
+      return;
+    }
+    final bottomInset = View.maybeOf(context)?.viewInsets.bottom ?? 0;
+    final visible = bottomInset > 0;
+    if (visible) {
+      _restoringKeyboard = false;
+    }
+    if (visible == _keyboardVisible) {
+      return;
+    }
+    _keyboardVisible = visible;
+    if (visible) {
+      if (_amountFocusNode.hasFocus) {
+        _keyboardFocusNode = _amountFocusNode;
+        _restoreKeyboardOnResume = true;
+      } else if (_noteFocusNode.hasFocus) {
+        _keyboardFocusNode = _noteFocusNode;
+        _restoreKeyboardOnResume = true;
+      }
+    } else if (!_restoringKeyboard) {
+      // 前台状态下键盘被收起：记住用户的选择，回前台时不再自动弹出。
+      _restoreKeyboardOnResume = false;
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _lifecycleState = state;
+    if (state != AppLifecycleState.resumed || !mounted) {
+      return;
+    }
+    if (!_restoreKeyboardOnResume || _saving) {
+      return;
+    }
+    final route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) {
+      // 上面还压着选择器等弹窗时不要抢键盘。
+      return;
+    }
+    final node = _keyboardFocusNode ?? _amountFocusNode;
+    _restoringKeyboard = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _saving) {
+        return;
+      }
+      void show() {
+        node.requestFocus();
+        // 焦点没变化时 requestFocus 不会重新拉起键盘，需要显式 show。
+        SystemChannels.textInput.invokeMethod('TextInput.show');
+      }
+
+      if (node.hasFocus) {
+        // 退后台后输入连接可能已失效：先释放焦点再重新聚焦，
+        // 强制重建连接并弹出键盘。
+        node.unfocus();
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && !_saving) {
+            show();
+          }
+        });
+      } else {
+        show();
+      }
+    });
   }
 
   @override
@@ -1758,7 +1858,9 @@ class _TransactionEditPageState extends State<TransactionEditPage> {
             ),
             const SizedBox(height: 12),
             TextField(
+              key: const ValueKey('note-input'),
               controller: _noteController,
+              focusNode: _noteFocusNode,
               enabled: !_saving,
               minLines: 3,
               maxLines: 5,
@@ -2476,6 +2578,53 @@ class _LedgerConfigPageState extends State<LedgerConfigPage> {
         length: 2,
         child: Column(
           children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '记住最近分类选择',
+                          style: Theme.of(context).textTheme.bodyLarge,
+                        ),
+                        Text(
+                          '记账后“最近使用”保留的分类数量',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                  DropdownButton<int>(
+                    key: const ValueKey('recent-category-limit'),
+                    value: appSettingsController.settings.recentCategoryLimit,
+                    items: [
+                      for (
+                        var n = AppSettings.minRecentCategoryLimit;
+                        n <= AppSettings.maxRecentCategoryLimit;
+                        n++
+                      )
+                        DropdownMenuItem(value: n, child: Text('$n 种')),
+                    ],
+                    onChanged: (value) async {
+                      if (value == null) {
+                        return;
+                      }
+                      await appSettingsController.update(
+                        appSettingsController.settings.copyWith(
+                          recentCategoryLimit: value,
+                        ),
+                      );
+                      if (mounted) {
+                        setState(() {});
+                      }
+                    },
+                  ),
+                ],
+              ),
+            ),
             const TabBar(
               tabs: [
                 Tab(text: '支出分类'),
@@ -3185,7 +3334,7 @@ Future<void> _recordRecentCategoryUsage(
       if (item is Map<String, Object?> &&
           _stringValue(item['value'], '') != choice.value)
         item,
-  ].take(8).toList();
+  ].take(appSettingsController.settings.recentCategoryLimit).toList();
   recent[direction] = items;
   normalized['recentCategories'] = recent;
   config
@@ -3226,7 +3375,9 @@ List<_TransactionChoice> _recentCategoryChoices(
   }
   final items = _mutableList(recent[_categoryDirectionKey(kind)]);
   return [
-    for (final item in items.take(8))
+    for (final item in items.take(
+      appSettingsController.settings.recentCategoryLimit,
+    ))
       if (item is Map<String, Object?>) _recentCategoryFromJson(item),
   ];
 }
