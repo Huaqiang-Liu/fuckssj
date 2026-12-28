@@ -42,6 +42,10 @@ android {
                 storeFile = file(keystoreProperties["storeFile"] as String)
                 storePassword = keystoreProperties["storePassword"] as String
             }
+            // 部分 ROM 安装器按 v1(JAR)路径读取证书，只打 v2 会报“未包含任何证书”。
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
         }
     }
 
