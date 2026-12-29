@@ -6,7 +6,7 @@ import 'dart:math' as math;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:intl/intl.dart';
+import 'package:intl/intl.dart' hide TextDirection;
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:sqlite3/sqlite3.dart' hide Row;
 
@@ -1785,7 +1785,6 @@ class _TransactionEditPageState extends State<TransactionEditPage>
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
-                  flex: 5,
                   child: TextField(
                     key: const ValueKey('amount-input'),
                     controller: _amountController,
@@ -1809,25 +1808,27 @@ class _TransactionEditPageState extends State<TransactionEditPage>
                 ),
                 if (_showAmountResult) ...[
                   const SizedBox(width: 8),
-                  Expanded(
-                    flex: 4,
-                    child: _AmountResultBox(evaluation: _amountEvaluation),
-                  ),
+                  _AmountResultBox(evaluation: _amountEvaluation),
                 ],
-                const SizedBox(width: 12),
+                const SizedBox(width: 8),
+                // 竖排窄按钮：上国旗、下币种代码，把横向空间让给金额与结果框。
                 SizedBox(
+                  width: 52,
                   height: 56,
                   child: OutlinedButton(
                     onPressed: _saving ? null : _pickCurrency,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
+                    style: OutlinedButton.styleFrom(padding: EdgeInsets.zero),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         Text(
                           _currencyFlag(_currencyCode),
                           style: const TextStyle(fontSize: 18),
                         ),
-                        const SizedBox(width: 6),
-                        Text(_currencyCode),
+                        Text(
+                          _currencyCode,
+                          style: const TextStyle(fontSize: 11),
+                        ),
                       ],
                     ),
                   ),
@@ -2200,34 +2201,62 @@ class _AmountResultBox extends StatelessWidget {
 
   final AmountExpressionResult evaluation;
 
+  /// 固定宽度：恰好容纳 7 位整数 + 2 位小数（9999999.99），
+  /// 更长的结果横向滚动，不再挤占金额输入框。
+  double _boxWidth(BuildContext context) {
+    final painter = TextPainter(
+      text: const TextSpan(
+        text: '9999999.99',
+        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+      ),
+      textDirection: TextDirection.ltr,
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout();
+    final width = painter.width;
+    painter.dispose();
+    // 左右内边距 8×2 + 边框余量。
+    return width + 16 + 2;
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final hasValue = evaluation.hasValue;
-    return Container(
-      key: const ValueKey('amount-result-box'),
-      constraints: const BoxConstraints(minHeight: 56),
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: hasValue ? scheme.secondaryContainer : scheme.errorContainer,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(
-          color: hasValue ? scheme.outlineVariant : scheme.error,
+    final width = _boxWidth(context);
+    return SizedBox(
+      width: width,
+      child: Container(
+        key: const ValueKey('amount-result-box'),
+        constraints: const BoxConstraints(minHeight: 56),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: hasValue ? scheme.secondaryContainer : scheme.errorContainer,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: hasValue ? scheme.outlineVariant : scheme.error,
+          ),
         ),
-      ),
-      child: Text(
-        evaluation.displayText,
-        key: const ValueKey('amount-result-text'),
-        textAlign: TextAlign.center,
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(
-          fontSize: 14,
-          fontWeight: hasValue ? FontWeight.w600 : FontWeight.normal,
-          color: hasValue
-              ? scheme.onSecondaryContainer
-              : scheme.onErrorContainer,
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minWidth: width - 16 - 2),
+            child: Center(
+              child: Text(
+                evaluation.displayText,
+                key: const ValueKey('amount-result-text'),
+                maxLines: 1,
+                softWrap: false,
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: hasValue ? FontWeight.w600 : FontWeight.normal,
+                  color: hasValue
+                      ? scheme.onSecondaryContainer
+                      : scheme.onErrorContainer,
+                ),
+              ),
+            ),
+          ),
         ),
       ),
     );
@@ -2349,6 +2378,7 @@ class _LedgerConfigPageState extends State<LedgerConfigPage> {
   Map<String, Object?>? _config;
   Object? _error;
   bool _loading = true;
+  bool _sortMode = false;
 
   @override
   void initState() {
@@ -2502,6 +2532,70 @@ class _LedgerConfigPageState extends State<LedgerConfigPage> {
     await _save(config);
   }
 
+  void _toggleSortMode() {
+    setState(() {
+      _sortMode = !_sortMode;
+    });
+  }
+
+  /// 返回包含指定一级 id 的根列表（账户为顶层列表；分类为对应方向组的 items）。
+  List? _rootListContaining(Object? section, String id) {
+    if (section is! List) {
+      return null;
+    }
+    if (section.any((e) => e is Map && e['id'] == id)) {
+      return section;
+    }
+    for (final group in section) {
+      if (group is Map && group['items'] is List) {
+        final items = group['items'] as List;
+        if (items.any((e) => e is Map && e['id'] == id)) {
+          return items;
+        }
+      }
+    }
+    return null;
+  }
+
+  /// 把一级节点插入到 index 缝隙（0..len）。
+  Future<void> _reorderRoot(String draggedId, int index) async {
+    final config = _copyConfig();
+    final list = _rootListContaining(config[widget.section], draggedId);
+    if (list == null) {
+      return;
+    }
+    final from = list.indexWhere((e) => e is Map && e['id'] == draggedId);
+    if (from < 0) {
+      return;
+    }
+    final item = list.removeAt(from);
+    final to = (from < index ? index - 1 : index).clamp(0, list.length);
+    list.insert(to, item);
+    await _save(config);
+  }
+
+  /// 把二级节点插入到本一级 children 的 index 缝隙（0..len）。
+  Future<void> _reorderChild(
+    String rootId,
+    String draggedId,
+    int index,
+  ) async {
+    final config = _copyConfig();
+    final root = _findNode(config[widget.section], rootId);
+    if (root == null) {
+      return;
+    }
+    final children = _mutableList(root['children']);
+    final from = children.indexWhere((e) => e is Map && e['id'] == draggedId);
+    if (from < 0) {
+      return;
+    }
+    final item = children.removeAt(from);
+    children.insert(index.clamp(0, children.length), item);
+    root['children'] = children;
+    await _save(config);
+  }
+
   Future<void> _disableCurrency(String code) async {
     if (code == 'CNY') {
       showAppSnackBar(context, '人民币不能删除');
@@ -2640,6 +2734,10 @@ class _LedgerConfigPageState extends State<LedgerConfigPage> {
                     onAddRoot: () => _addRoot(direction: 'expense'),
                     onAddChild: _addChild,
                     onEditNode: _editNode,
+                    sortMode: _sortMode,
+                    onToggleSort: _toggleSortMode,
+                    onReorderRoot: _reorderRoot,
+                    onReorderChild: _reorderChild,
                   ),
                   _CategoryTabView(
                     items: incomeItems,
@@ -2647,6 +2745,10 @@ class _LedgerConfigPageState extends State<LedgerConfigPage> {
                     onAddRoot: () => _addRoot(direction: 'income'),
                     onAddChild: _addChild,
                     onEditNode: _editNode,
+                    sortMode: _sortMode,
+                    onToggleSort: _toggleSortMode,
+                    onReorderRoot: _reorderRoot,
+                    onReorderChild: _reorderChild,
                   ),
                 ],
               ),
@@ -2657,21 +2759,23 @@ class _LedgerConfigPageState extends State<LedgerConfigPage> {
     }
 
     if (widget.section == 'currencies') {
-      return _CurrencyConfigList(config: config, onDelete: _disableCurrency);
+      return Column(
+        children: [
+          _ExchangeRateInfoBar(config: config),
+          Expanded(
+            child: _CurrencyConfigList(config: config, onDelete: _disableCurrency),
+          ),
+        ],
+      );
     }
 
     return Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-          child: SizedBox(
-            width: double.infinity,
-            child: OutlinedButton.icon(
-              onPressed: () => _addRoot(),
-              icon: const Icon(Icons.add),
-              label: const Text('新增一级账户'),
-            ),
-          ),
+        _ConfigModeButtons(
+          addLabel: '新增一级账户',
+          onAddRoot: () => _addRoot(),
+          sortMode: _sortMode,
+          onToggleSort: _toggleSortMode,
         ),
         Expanded(
           child: _ConfigTreeList(
@@ -2679,6 +2783,9 @@ class _LedgerConfigPageState extends State<LedgerConfigPage> {
             emptyText: '暂无账户',
             onAddChild: _addChild,
             onEditNode: _editNode,
+            sortMode: _sortMode,
+            onReorderRoot: _reorderRoot,
+            onReorderChild: _reorderChild,
           ),
         ),
       ],
@@ -2703,6 +2810,10 @@ class _CategoryTabView extends StatelessWidget {
     required this.onAddRoot,
     required this.onAddChild,
     required this.onEditNode,
+    required this.sortMode,
+    required this.onToggleSort,
+    required this.onReorderRoot,
+    required this.onReorderChild,
   });
 
   final Object? items;
@@ -2710,21 +2821,21 @@ class _CategoryTabView extends StatelessWidget {
   final VoidCallback onAddRoot;
   final ValueChanged<String> onAddChild;
   final void Function(String nodeId, String title) onEditNode;
+  final bool sortMode;
+  final VoidCallback onToggleSort;
+  final void Function(String draggedId, int index) onReorderRoot;
+  final void Function(String rootId, String draggedId, int index)
+  onReorderChild;
 
   @override
   Widget build(BuildContext context) {
     return Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-          child: SizedBox(
-            width: double.infinity,
-            child: OutlinedButton.icon(
-              onPressed: onAddRoot,
-              icon: const Icon(Icons.add),
-              label: const Text('新增一级分类'),
-            ),
-          ),
+        _ConfigModeButtons(
+          addLabel: '新增一级分类',
+          onAddRoot: onAddRoot,
+          sortMode: sortMode,
+          onToggleSort: onToggleSort,
         ),
         Expanded(
           child: _ConfigTreeList(
@@ -2732,6 +2843,9 @@ class _CategoryTabView extends StatelessWidget {
             emptyText: emptyText,
             onAddChild: onAddChild,
             onEditNode: onEditNode,
+            sortMode: sortMode,
+            onReorderRoot: onReorderRoot,
+            onReorderChild: onReorderChild,
           ),
         ),
       ],
@@ -2739,124 +2853,691 @@ class _CategoryTabView extends StatelessWidget {
   }
 }
 
-class _ConfigTreeList extends StatelessWidget {
+/// 顶部半宽双按钮：左=新增一级，右=编辑/拖动排序模式切换。
+class _ConfigModeButtons extends StatelessWidget {
+  const _ConfigModeButtons({
+    required this.addLabel,
+    required this.onAddRoot,
+    required this.sortMode,
+    required this.onToggleSort,
+  });
+
+  final String addLabel;
+  final VoidCallback onAddRoot;
+  final bool sortMode;
+  final VoidCallback onToggleSort;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      child: Row(
+        children: [
+          Expanded(
+            child: OutlinedButton.icon(
+              onPressed: onAddRoot,
+              icon: const Icon(Icons.add),
+              label: Text(addLabel),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: OutlinedButton(
+              key: const ValueKey('config-mode-toggle'),
+              onPressed: onToggleSort,
+              style: OutlinedButton.styleFrom(
+                backgroundColor: sortMode ? scheme.tertiaryContainer : null,
+                foregroundColor: sortMode ? scheme.onTertiaryContainer : null,
+                side: BorderSide(
+                  color: sortMode ? scheme.tertiary : scheme.outlineVariant,
+                ),
+              ),
+              child: Text(sortMode ? '长按拖动排序' : '长按编辑'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RootDragData {
+  const _RootDragData(this.id);
+  final String id;
+}
+
+class _ChildDragData {
+  const _ChildDragData(this.rootId, this.childId);
+  final String rootId;
+  final String childId;
+}
+
+/// 可拖拽排序配置树。
+/// feedback 即被拖对象本身（二级=chip、一级=整条标题条高亮），默认锚点=>按哪在哪且跟手；
+/// 插入参考点=feedback 当前中心(offset+自身尺寸/2)，阈值对比其它项的"当前"rect；
+/// 一级另用悬停目标上报索引(抗滚动/懒加载)+中心上下半区；二级实时让位；
+/// 静态排版与编辑模式一致。
+/// 一级拖动 feedback：overlay 构建时实时读取标题条 rect，保证首拖即全宽。
+class _RootDragFeedback extends StatelessWidget {
+  const _RootDragFeedback({
+    required this.controller,
+    required this.id,
+    required this.title,
+  });
+
+  final _ConfigTreeListState controller;
+  final String id;
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    final rect = controller._rect(controller._rootLabelKey(id));
+    final width = rect?.width ?? (MediaQuery.of(context).size.width - 32);
+    final height = rect?.height ?? 40;
+    return Material(
+      elevation: 6,
+      borderRadius: BorderRadius.circular(8),
+      color: Theme.of(context).colorScheme.primaryContainer,
+      child: SizedBox(
+        width: width,
+        height: height,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: Text(title, style: Theme.of(context).textTheme.titleMedium),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ConfigTreeList extends StatefulWidget {
   const _ConfigTreeList({
     required this.items,
     required this.emptyText,
     required this.onAddChild,
     required this.onEditNode,
+    required this.sortMode,
+    required this.onReorderRoot,
+    required this.onReorderChild,
   });
 
   final Object? items;
   final String emptyText;
   final ValueChanged<String> onAddChild;
   final void Function(String nodeId, String title) onEditNode;
+  final bool sortMode;
+  final void Function(String draggedId, int index) onReorderRoot;
+  final void Function(String rootId, String draggedId, int index)
+  onReorderChild;
+
+  @override
+  State<_ConfigTreeList> createState() => _ConfigTreeListState();
+}
+
+class _ConfigTreeListState extends State<_ConfigTreeList> {
+  final Map<String, GlobalKey> _rootKeys = {};
+  final Map<String, GlobalKey> _rootLabelKeys = {};
+  final Map<String, GlobalKey> _chipKeys = {};
+
+  final ScrollController _scrollController = ScrollController();
+  final GlobalKey _listKey = GlobalKey();
+  Timer? _autoScrollTimer;
+  double _autoScrollVel = 0;
+  Offset? _lastPointer;
+
+  String? _dragRootId;
+  int _rootInsert = 0;
+  String? _dragChildRootId;
+  String? _dragChildId;
+  int _childInsert = 0;
+  Size _dragChildSize = const Size(64, 32);
+  Size _dragRootFbSize = const Size(200, 40);
+  // 拖动开始瞬间"收起"(无占位)布局的冻结 rect，判定不受占位位移反馈影响。
+  List<Rect> _childRects = const [];
+
+  GlobalKey _rootKey(String id) =>
+      _rootKeys.putIfAbsent(id, () => GlobalKey());
+  GlobalKey _rootLabelKey(String id) =>
+      _rootLabelKeys.putIfAbsent(id, () => GlobalKey());
+  GlobalKey _chipKey(String rootId, String childId) =>
+      _chipKeys.putIfAbsent('$rootId|$childId', () => GlobalKey());
+
+  Rect? _rect(GlobalKey key) {
+    final object = key.currentContext?.findRenderObject();
+    if (object is RenderBox && object.hasSize) {
+      return object.localToGlobal(Offset.zero) & object.size;
+    }
+    return null;
+  }
+
+  @override
+  void dispose() {
+    _autoScrollTimer?.cancel();
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  /// 拖拽时指针接近视口顶/底 => 自动滚动，便于一次拖到屏外。
+  void _notePointer(Offset global) {
+    _lastPointer = global;
+    final rect = _rect(_listKey);
+    if (rect == null) {
+      _setAutoScrollVel(0);
+      return;
+    }
+    const edge = 80.0;
+    const maxSpeed = 700.0;
+    double v = 0;
+    if (global.dy < rect.top + edge) {
+      final depth = (rect.top + edge - global.dy).clamp(0.0, edge);
+      v = -maxSpeed * depth / edge;
+    } else if (global.dy > rect.bottom - edge) {
+      final depth = (global.dy - (rect.bottom - edge)).clamp(0.0, edge);
+      v = maxSpeed * depth / edge;
+    }
+    _setAutoScrollVel(v);
+  }
+
+  void _setAutoScrollVel(double v) {
+    _autoScrollVel = v;
+    if (v == 0) {
+      _autoScrollTimer?.cancel();
+      _autoScrollTimer = null;
+    } else if (_autoScrollTimer == null) {
+      _autoScrollTimer = Timer.periodic(const Duration(milliseconds: 50), (_) {
+        _autoScrollTick();
+      });
+    }
+  }
+
+  void _autoScrollTick() {
+    if (!_scrollController.hasClients) {
+      return;
+    }
+    final pos = _scrollController.position;
+    final target = (pos.pixels + _autoScrollVel * 0.05)
+        .clamp(pos.minScrollExtent, pos.maxScrollExtent);
+    if (target != pos.pixels) {
+      _scrollController.jumpTo(target);
+      _refreshInsertionAtPointer();
+    }
+  }
+
+  /// 自动滚动后指针未动，也需按当前布局重算插入位。
+  void _refreshInsertionAtPointer() {
+    final p = _lastPointer;
+    if (p == null) {
+      return;
+    }
+    if (_dragRootId != null) {
+      final list = widget.items is List ? widget.items as List : const [];
+      for (var i = 0; i < list.length; i++) {
+        final item = list[i];
+        if (item is! Map<String, Object?>) {
+          continue;
+        }
+        final rect = _rect(_rootKey(_stringValue(item['id'], '')));
+        if (rect == null) {
+          continue;
+        }
+        if (p.dy >= rect.top && p.dy <= rect.bottom) {
+          _setRootInsert(p.dy < rect.center.dy ? i : i + 1);
+          return;
+        }
+        if (p.dy < rect.top) {
+          _setRootInsert(i);
+          return;
+        }
+      }
+      _setRootInsert(list.length);
+    } else if (_dragChildId != null && _dragChildRootId != null) {
+      _childMove(
+        _dragChildRootId!,
+        p + Offset(_dragChildSize.width / 2, _dragChildSize.height / 2),
+      );
+    }
+  }
+
+  void _rootDragStart(String id) {
+    final rect = _rect(_rootLabelKey(id));
+    setState(() {
+      _dragRootId = id;
+      _dragRootFbSize = rect?.size ?? const Size(200, 40);
+    });
+  }
+
+  void _rootDragEnd() {
+    _setAutoScrollVel(0);
+    setState(() => _dragRootId = null);
+  }
+  void _setRootInsert(int i) {
+    if (_rootInsert != i) {
+      setState(() => _rootInsert = i);
+    }
+  }
+
+  void _childDragStart(String rootId, String childId) {
+    final rect = _rect(_chipKey(rootId, childId));
+    final root = _findNode(widget.items, rootId);
+    final children = root == null
+        ? const <Map<String, Object?>>[]
+        : _flattenConfigChildren(root['children']);
+    final rects = <Rect>[];
+    var origin = 0;
+    for (var i = 0; i < children.length; i++) {
+      if (children[i]['id'] == childId) {
+        origin = i;
+        continue;
+      }
+      final r = _rect(_chipKey(rootId, _stringValue(children[i]['id'], '')));
+      if (r != null) {
+        rects.add(r);
+      }
+    }
+    setState(() {
+      _dragChildRootId = rootId;
+      _dragChildId = childId;
+      _dragChildSize = rect?.size ?? const Size(64, 32);
+      _childRects = rects;
+      // 长按不动时占位直接与被拖项原槽重合，不闪烁、不错位。
+      _childInsert = origin;
+    });
+  }
+
+  void _childDragEnd() {
+    _setAutoScrollVel(0);
+    setState(() {
+      _dragChildRootId = null;
+      _dragChildId = null;
+    });
+  }
+  void _setChildInsert(int i) {
+    if (_childInsert != i) {
+      setState(() => _childInsert = i);
+    }
+  }
+
+  /// 参考点=拖动块当前中心；对比其它 chip 的当前 rect（中心阈值，放宽）。
+  int _computeChildInsert(String rootId, Offset center) {
+    final root = _findNode(widget.items, rootId);
+    if (root == null) {
+      return 0;
+    }
+    var index = 0;
+    for (var i = 0; i < _childRects.length; i++) {
+      final rect = _childRects[i];
+      if (center.dy > rect.bottom) {
+        index = i + 1;
+      } else if (center.dy >= rect.top && center.dx > rect.center.dx) {
+        index = i + 1;
+      } else if (center.dy < rect.top) {
+        break;
+      }
+    }
+    return index;
+  }
+
+  void _childMove(String rootId, Offset center) {
+    final next = _computeChildInsert(rootId, center);
+    if (next != _childInsert) {
+      setState(() => _childInsert = next);
+    }
+  }
+
+  Widget _separator(int index) {
+    if (!widget.sortMode) {
+      return const Divider(height: 20);
+    }
+    final scheme = Theme.of(context).colorScheme;
+    final active = _dragRootId != null && _rootInsert == index;
+    return DragTarget<_RootDragData>(
+      onWillAcceptWithDetails: (d) => true,
+      onMove: (d) {
+        _notePointer(d.offset);
+        _setRootInsert(index);
+      },
+      onAcceptWithDetails: (d) => widget.onReorderRoot(d.data.id, _rootInsert),
+      builder: (context, candidate, rejected) {
+        return SizedBox(
+          height: active ? 40 : 20,
+          child: Center(
+            child: active
+                ? Container(
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: scheme.primary,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  )
+                : const Divider(height: 1),
+          ),
+        );
+      },
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    final list = items is List ? items as List : const [];
+    final list = widget.items is List ? widget.items as List : const [];
     if (list.isEmpty) {
-      return Center(child: Text(emptyText));
+      return Center(child: Text(widget.emptyText));
     }
-
-    return ListView.separated(
-      padding: const EdgeInsets.all(16),
-      itemBuilder: (context, index) {
-        final item = list[index];
-        if (item is! Map<String, Object?>) {
-          return const SizedBox.shrink();
-        }
-        return _ConfigNodeTile(
-          node: item,
-          onAddChild: onAddChild,
-          onEditNode: onEditNode,
+    final rootNames = <String, String>{
+      for (final item in list)
+        if (item is Map<String, Object?>)
+          _stringValue(item['id'], ''): _stringValue(item['name'], '未命名'),
+    };
+    final children = <Widget>[];
+    for (var i = 0; i < list.length; i++) {
+      children.add(_separator(i));
+      final item = list[i];
+      if (item is Map<String, Object?>) {
+        children.add(
+          _ConfigNodeTile(
+            key: _rootKey(_stringValue(item['id'], '')),
+            node: item,
+            index: i,
+            controller: this,
+            onAddChild: widget.onAddChild,
+            onEditNode: widget.onEditNode,
+            rootNames: rootNames,
+          ),
         );
-      },
-      separatorBuilder: (context, index) => const Divider(height: 20),
-      itemCount: list.length,
+      } else {
+        children.add(const SizedBox.shrink());
+      }
+    }
+    children.add(_separator(list.length));
+    return ListView(
+      key: _listKey,
+      controller: _scrollController,
+      padding: const EdgeInsets.all(16),
+      children: children,
     );
   }
 }
 
 class _ConfigNodeTile extends StatelessWidget {
   const _ConfigNodeTile({
+    super.key,
     required this.node,
+    required this.index,
+    required this.controller,
     required this.onAddChild,
     required this.onEditNode,
+    required this.rootNames,
   });
 
   final Map<String, Object?> node;
+  final int index;
+  final _ConfigTreeListState controller;
   final ValueChanged<String> onAddChild;
   final void Function(String nodeId, String title) onEditNode;
+  final Map<String, String> rootNames;
+
+  bool get _sortMode => controller.widget.sortMode;
+
+  Offset _rootCenter(Offset offset) => offset +
+      Offset(
+        controller._dragRootFbSize.width / 2,
+        controller._dragRootFbSize.height / 2,
+      );
+
+  int _rootHalfInsert(Offset center) {
+    final rect = controller._rect(controller._rootKey(_stringValue(node['id'], '')));
+    if (rect == null) {
+      return index;
+    }
+    return center.dy < rect.center.dy ? index : index + 1;
+  }
 
   @override
   Widget build(BuildContext context) {
-    final children = node['children'];
-    final childList = _flattenConfigChildren(children);
+    final scheme = Theme.of(context).colorScheme;
+    final childList = _flattenConfigChildren(node['children']);
     final title = _stringValue(node['name'], '未命名');
     final id = _stringValue(node['id'], '');
-    return Column(
+
+    Widget label = DecoratedBox(
+      key: controller._rootLabelKey(id),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.45),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: scheme.outlineVariant),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        child: Text(title, style: Theme.of(context).textTheme.titleMedium),
+      ),
+    );
+    if (!_sortMode) {
+      label = Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onLongPress: () => onEditNode(id, title),
+          child: label,
+        ),
+      );
+    }
+
+    final draggingChildHere = _sortMode &&
+        controller._dragChildRootId == id &&
+        controller._dragChildId != null;
+
+    final chipWidgets = <Widget>[];
+    if (draggingChildHere) {
+      final visible =
+          childList.where((c) => c['id'] != controller._dragChildId).toList();
+      final insert = controller._childInsert.clamp(0, visible.length);
+      final placeholder = Container(
+        width: controller._dragChildSize.width,
+        height: controller._dragChildSize.height,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: scheme.outlineVariant),
+          color: scheme.surfaceContainerHighest.withValues(alpha: 0.3),
+        ),
+      );
+      for (var i = 0; i < visible.length; i++) {
+        if (i == insert) {
+          chipWidgets.add(placeholder);
+        }
+        chipWidgets.add(_buildChildChip(context, visible[i], id));
+      }
+      if (insert == visible.length) {
+        chipWidgets.add(placeholder);
+      }
+    } else {
+      for (final child in childList) {
+        chipWidgets.add(_buildChildChip(context, child, id));
+      }
+    }
+    chipWidgets.add(
+      _ConfigChildChip(
+        label: '添加',
+        icon: Icons.add,
+        isAction: true,
+        onTap: () => onAddChild(id),
+      ),
+    );
+    Widget chips = Wrap(spacing: 8, runSpacing: 8, children: chipWidgets);
+    if (draggingChildHere) {
+      chips = DragTarget<_ChildDragData>(
+        onWillAcceptWithDetails: (d) => d.data.rootId == id,
+        onMove: (d) {
+          controller._notePointer(d.offset);
+          controller._childMove(
+            id,
+            d.offset +
+                Offset(
+                  controller._dragChildSize.width / 2,
+                  controller._dragChildSize.height / 2,
+                ),
+          );
+        },
+        onAcceptWithDetails: (d) => controller.widget.onReorderChild(
+          id,
+          d.data.childId,
+          controller._childInsert,
+        ),
+        builder: (context, candidate, rejected) {
+          return Wrap(spacing: 8, runSpacing: 8, children: chipWidgets);
+        },
+      );
+    }
+
+    final tileContent = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Material(
-          color: Colors.transparent,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(8),
-            onLongPress: () => onEditNode(id, title),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: Theme.of(
-                  context,
-                ).colorScheme.surfaceContainerHighest.withValues(alpha: 0.45),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(
-                  color: Theme.of(context).colorScheme.outlineVariant,
-                ),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 10,
-                ),
-                child: Text(
-                  title,
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
+      children: [label, const SizedBox(height: 8), chips],
+    );
+    if (!_sortMode) {
+      return tileContent;
+    }
+
+    // 一级 feedback = 整条标题条高亮，跟手；源整块变淡。
+    final rootDraggable = LongPressDraggable<_RootDragData>(
+      data: _RootDragData(id),
+      feedback: _RootDragFeedback(controller: controller, id: id, title: title),
+      childWhenDragging: Opacity(opacity: 0.35, child: tileContent),
+      onDragStarted: () => controller._rootDragStart(id),
+      onDragEnd: (_) => controller._rootDragEnd(),
+      onDraggableCanceled: (_, _) => controller._rootDragEnd(),
+      onDragCompleted: () => controller._rootDragEnd(),
+      child: tileContent,
+    );
+    final rootTarget = DragTarget<_RootDragData>(
+      onWillAcceptWithDetails: (d) => d.data.id != id,
+      onMove: (d) {
+        controller._notePointer(d.offset);
+        controller._setRootInsert(_rootHalfInsert(_rootCenter(d.offset)));
+      },
+      onAcceptWithDetails: (d) => controller.widget.onReorderRoot(
+        d.data.id,
+        _rootHalfInsert(_rootCenter(d.offset)),
+      ),
+      builder: (context, candidate, rejected) => rootDraggable,
+    );
+
+    return DragTarget<_ChildDragData>(
+      onWillAcceptWithDetails: (d) => d.data.rootId == id,
+      onAcceptWithDetails: (d) => controller.widget.onReorderChild(
+        id,
+        d.data.childId,
+        childList.length,
+      ),
+      builder: (context, candidate, rejected) {
+        final wrong = rejected.isNotEmpty;
+        return Stack(
+          clipBehavior: Clip.none,
           children: [
-            for (final child in childList)
-              _ConfigChildChip(
-                label: _stringValue(child['name'], '未命名'),
-                onLongPress: () => onEditNode(
-                  _stringValue(child['id'], ''),
-                  _stringValue(child['name'], '未命名'),
+            rootTarget,
+            if (wrong)
+              Positioned(
+                left: -6,
+                top: -6,
+                right: -6,
+                bottom: -6,
+                child: IgnorePointer(
+                  child: Container(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: scheme.error, width: 2),
+                      color: scheme.errorContainer.withValues(alpha: 0.25),
+                    ),
+                  ),
                 ),
               ),
-            _ConfigChildChip(
-              label: '添加',
-              icon: Icons.add,
-              isAction: true,
-              onTap: () => onAddChild(id),
-            ),
+            if (wrong)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: Center(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: scheme.errorContainer,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: scheme.error, width: 1.5),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.warning_amber_rounded,
+                            size: 20,
+                            color: scheme.onErrorContainer,
+                          ),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              '应拖在「${rootNames[rejected.first.rootId] ?? '原分类'}」底下',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: scheme.onErrorContainer,
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
           ],
-        ),
-      ],
+        );
+      },
+    );
+  }
+
+  Widget _buildChildChip(
+    BuildContext context,
+    Map<String, Object?> child,
+    String rootId,
+  ) {
+    final label = _stringValue(child['name'], '未命名');
+    final childId = _stringValue(child['id'], '');
+    final chip = _ConfigChildChip(
+      key: controller._chipKey(rootId, childId),
+      label: label,
+      onLongPress: _sortMode ? null : () => onEditNode(childId, label),
+    );
+    if (!_sortMode) {
+      return chip;
+    }
+    // feedback 即 chip 本身：默认锚点=>按哪在哪、跟手；参考点=offset+自身半尺寸。
+    return LongPressDraggable<_ChildDragData>(
+      data: _ChildDragData(rootId, childId),
+      feedback: Material(
+        elevation: 6,
+        borderRadius: BorderRadius.circular(8),
+        color: Theme.of(context).colorScheme.primaryContainer,
+        child: _ConfigChildChip(label: label, highlighted: true),
+      ),
+      onDragStarted: () => controller._childDragStart(rootId, childId),
+      onDragEnd: (_) => controller._childDragEnd(),
+      onDraggableCanceled: (_, _) => controller._childDragEnd(),
+      onDragCompleted: () => controller._childDragEnd(),
+      child: chip,
     );
   }
 }
 
 class _ConfigChildChip extends StatelessWidget {
   const _ConfigChildChip({
+    super.key,
     required this.label,
     this.icon,
     this.isAction = false,
+    this.highlighted = false,
     this.onTap,
     this.onLongPress,
   });
@@ -2864,6 +3545,7 @@ class _ConfigChildChip extends StatelessWidget {
   final String label;
   final IconData? icon;
   final bool isAction;
+  final bool highlighted;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
 
@@ -2876,12 +3558,16 @@ class _ConfigChildChip extends StatelessWidget {
       onLongPress: onLongPress,
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: isAction
+          color: highlighted
+              ? colorScheme.primaryContainer
+              : isAction
               ? colorScheme.primaryContainer.withValues(alpha: 0.55)
               : colorScheme.surfaceContainerHighest,
           borderRadius: BorderRadius.circular(8),
           border: Border.all(
-            color: isAction ? colorScheme.primary : colorScheme.outlineVariant,
+            color: highlighted || isAction
+                ? colorScheme.primary
+                : colorScheme.outlineVariant,
           ),
         ),
         child: Padding(
@@ -3024,6 +3710,40 @@ class _ConfigActionDialogState extends State<_ConfigActionDialog> {
 
   void _submit() {
     Navigator.of(context).pop(_ConfigActionResult.rename(_controller.text));
+  }
+}
+
+/// 外币管理页顶部：汇率来源与上次刷新时间，
+/// 避免用户把缓存/日度参考价误当实时行情。
+class _ExchangeRateInfoBar extends StatelessWidget {
+  const _ExchangeRateInfoBar({required this.config});
+
+  final Map<String, Object?> config;
+
+  @override
+  Widget build(BuildContext context) {
+    final exchangeRates = config['exchangeRates'];
+    String text;
+    if (exchangeRates is Map<String, Object?>) {
+      final source = _stringValue(exchangeRates['source'], 'frankfurter.app');
+      final updatedAt = DateTime.tryParse(
+        exchangeRates['updatedAt']?.toString() ?? '',
+      );
+      text = updatedAt == null
+          ? '汇率来源 $source · 尚未刷新'
+          : '汇率来源 $source · 上次刷新 '
+                '${DateFormat('yyyy-MM-dd HH:mm').format(updatedAt.toLocal())}';
+    } else {
+      text = '汇率尚未加载';
+    }
+    return Padding(
+      key: const ValueKey('exchange-rate-info'),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: Text(text, style: Theme.of(context).textTheme.bodySmall),
+      ),
+    );
   }
 }
 

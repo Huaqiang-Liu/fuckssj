@@ -104,11 +104,11 @@ void main() {
     await tester.enterText(amountField(), '2+3*4');
     await tester.pump();
     expect(resultBox(), findsOneWidget);
-    expect(find.text('= 14.00'), findsOneWidget);
+    expect(find.text('14.00'), findsOneWidget);
 
     await tester.enterText(amountField(), '(2+3)*4');
     await tester.pump();
-    expect(find.text('= 20.00'), findsOneWidget);
+    expect(find.text('20.00'), findsOneWidget);
   });
 
   testWidgets('除零显示错误且保存被拦截', (tester) async {
@@ -154,7 +154,7 @@ void main() {
 
     await tester.enterText(amountField(), '12×3');
     await tester.pump();
-    expect(find.text('= 36.00'), findsOneWidget);
+    expect(find.text('36.00'), findsOneWidget);
 
     await tester.tap(find.text('⌫'));
     await tester.pump();
@@ -188,7 +188,7 @@ void main() {
     await pumpEditor(tester);
     await tester.enterText(amountField(), '（1＋2）×4');
     await tester.pump();
-    expect(find.text('= 12.00'), findsOneWidget);
+    expect(find.text('12.00'), findsOneWidget);
     await tapSaveAndWait(tester);
 
     final db = sqlite3.open(ledger.path);
@@ -200,11 +200,63 @@ void main() {
     }
   });
 
+  testWidgets('表达式出现时币种按钮竖排收窄，金额框保留足够宽度', (tester) async {
+    await pumpEditor(tester);
+    await tester.enterText(amountField(), '12+3×4');
+    await tester.pump();
+    expect(resultBox(), findsOneWidget);
+
+    final currencyButton = find.ancestor(
+      of: find.text('CNY'),
+      matching: find.byType(OutlinedButton),
+    );
+    expect(currencyButton, findsOneWidget);
+    expect(tester.getSize(currencyButton).width, lessThanOrEqualTo(56));
+
+    // 竖排：国旗在币种代码上方。
+    expect(
+      tester.getCenter(find.text('🇨🇳')).dy,
+      lessThan(tester.getCenter(find.text('CNY')).dy),
+    );
+
+    // 金额输入框仍比结果框宽（flex 5:4），可容纳合理长度表达式。
+    expect(
+      tester.getSize(amountField()).width,
+      greaterThan(tester.getSize(resultBox()).width),
+    );
+  });
+
+  testWidgets('结果框定宽容纳7整数2小数，超长结果横向滚动', (tester) async {
+    await pumpEditor(tester);
+    await tester.enterText(amountField(), '12+3');
+    await tester.pump();
+    final shortWidth = tester.getSize(resultBox()).width;
+    expect(shortWidth, greaterThan(0));
+
+    await tester.enterText(amountField(), '99999999999+1');
+    await tester.pump();
+    expect(find.text('100000000000.00'), findsOneWidget);
+    // 结果再长，框宽不变，改为横向滚动。
+    expect(tester.getSize(resultBox()).width, shortWidth);
+    expect(
+      find.descendant(
+        of: resultBox(),
+        matching: find.byType(SingleChildScrollView),
+      ),
+      findsOneWidget,
+    );
+    // 金额输入框吃掉剩余空间，明显宽于结果框。
+    expect(
+      tester.getSize(amountField()).width,
+      greaterThan(shortWidth * 2),
+    );
+  });
+
   testWidgets('负数结果保存被拦截', (tester) async {
     await pumpEditor(tester);
     await tester.enterText(amountField(), '5-8');
     await tester.pump();
-    expect(find.text('= -3.00'), findsOneWidget);
+    expect(find.text('-3.00'), findsOneWidget);
     await tester.tap(find.text('保存'));
     await tester.pump();
     expect(find.text('金额必须是大于 0 的数字'), findsOneWidget);

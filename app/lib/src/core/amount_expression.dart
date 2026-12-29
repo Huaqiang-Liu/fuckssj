@@ -28,10 +28,11 @@ class AmountExpressionResult {
 
   bool get hasValue => status == AmountExpressionStatus.value && value != null;
 
-  /// 结果框展示文本，例如 “= 14.00” 或错误提示。
+  /// 结果框展示文本，例如 “14.00” 或错误提示。
+  /// 结果框本身已表明是左侧表达式的结果，不再带 “=” 前缀。
   String get displayText {
     if (hasValue) {
-      return '= ${formatAmountValue(value!)}';
+      return formatAmountValue(value!);
     }
     return error ?? '';
   }

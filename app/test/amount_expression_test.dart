@@ -98,9 +98,9 @@ void main() {
     });
 
     test('展示文本保留两位小数', () {
-      expect(evaluateAmountExpression('2+3*4').displayText, '= 14.00');
-      expect(evaluateAmountExpression('10/3').displayText, '= 3.33');
-      expect(evaluateAmountExpression('5-8').displayText, '= -3.00');
+      expect(evaluateAmountExpression('2+3*4').displayText, '14.00');
+      expect(evaluateAmountExpression('10/3').displayText, '3.33');
+      expect(evaluateAmountExpression('5-8').displayText, '-3.00');
       expect(formatAmountValue(0), '0.00');
       expect(formatAmountValue(-0.0), '0.00');
     });

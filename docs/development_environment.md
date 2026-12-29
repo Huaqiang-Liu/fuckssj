@@ -56,7 +56,11 @@ flutter run -d emulator-5554
 
 普通修改至少运行 `flutter test`；涉及 Android 启动、文件导入导出或完整用户链路时，还应运行公共 `Test-FlutterApp.ps1`。
 
-当前测试基线为 21 项通过、2 项模拟器集成测试通过，另有 1 项因缺少本地 KBF/SQLite 配对样本而跳过。`flutter analyze` 另有项目原先存在的 3 条 unused-element warning 和 4 条 info；构建时 `file_picker` 还会输出 Flutter 未来内置 Kotlin 兼容性的提示。这些不是模拟器安装失败，后续应作为独立代码清理任务处理。
+当前测试基线为主机 82 项通过、模拟器集成测试通过，另有 1 项因缺少本地 KBF/SQLite 配对样本而跳过。`flutter analyze` 另有项目原先存在的 3 条 unused-element warning；构建时 `file_picker` 还会输出 Flutter 未来内置 Kotlin 兼容性的提示。这些不是模拟器安装失败，后续应作为独立代码清理任务处理。
+
+## 发布签名
+
+发布 APK 必须 v1+v2+v3 三重签名（Gradle signingConfig 显式开启三者）。minSdk>=24 时 AGP 默认只打 v2，部分 ROM 安装器按 v1 读证书会报「未包含任何证书」。验签用 `apksigner verify --verbose --min-sdk-version 21 <apk>` 强制校验 v1（默认 verify 在 minSdk>=24 时跳过 v1，显示 v1=false 不代表未签）。Release 说明附 SHA-256 供用户核对下载完整性。详见 android-emulator-workflow skill 的「发布签名与『未包含任何证书』排查」规则。
 
 ## 下载镜像与构建说明
 

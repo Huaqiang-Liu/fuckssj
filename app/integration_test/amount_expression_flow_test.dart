@@ -78,7 +78,7 @@ void main() {
 
     // 2. 表达式：右侧实时显示结果。
     await _enterAmount(tester, '2+3*4');
-    await _expectText(tester, '= 14.00');
+    await _expectText(tester, '14.00');
 
     // 3. 除零：显示错误，保存被拦截。
     await _enterAmount(tester, '5/0');
@@ -89,7 +89,7 @@ void main() {
 
     // 4. 修正为合法表达式并保存，流水按计算结果入账。
     await _enterAmount(tester, '(2+3)*4');
-    await _expectText(tester, '= 20.00');
+    await _expectText(tester, '20.00');
     // 等步骤3的 SnackBar 自动消失，避免盖住“保存”按钮。
     await _pumpUntil(
       tester,
