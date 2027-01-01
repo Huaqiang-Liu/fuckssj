@@ -129,9 +129,7 @@ class _LedgerHomePageState extends State<LedgerHomePage> {
 
   Future<void> _openBackupSettings() async {
     final restored = await Navigator.of(context).push<bool>(
-      MaterialPageRoute<bool>(
-        builder: (context) => const BackupSettingsPage(),
-      ),
+      MaterialPageRoute<bool>(builder: (context) => const BackupSettingsPage()),
     );
     if (!mounted) {
       return;
@@ -791,7 +789,7 @@ class _LedgerPageState extends State<LedgerPage> {
     }
   }
 
-  Future<void> _submitQuery() async {
+  Future<void> _submitQuery({DashboardQuickRange? dashboardRange}) async {
     _clearInputFocus();
     final query = _buildQuery();
     if (query == null) {
@@ -820,6 +818,7 @@ class _LedgerPageState extends State<LedgerPage> {
               ledger: widget.ledger,
               snapshot: result,
               query: pageQuery,
+              dashboardRange: dashboardRange,
               config: _ledgerConfig ?? const <String, Object?>{},
             ),
           ),
@@ -839,13 +838,13 @@ class _LedgerPageState extends State<LedgerPage> {
     }
   }
 
-  Future<void> _submitDashboardRangeQuery(_DashboardQuickRange range) async {
+  Future<void> _submitDashboardRangeQuery(DashboardQuickRange range) async {
     final dateRange = _dashboardDateRange(range);
     setState(() {
       _startDate = dateRange.start;
       _endDate = dateRange.end;
     });
-    await _submitQuery();
+    await _submitQuery(dashboardRange: range);
   }
 
   Future<void> _openTransactionEditor({TransactionRecord? record}) async {
@@ -1149,11 +1148,13 @@ class TransactionListPage extends StatefulWidget {
     required this.snapshot,
     required this.query,
     required this.config,
+    this.dashboardRange,
   });
 
   final LedgerInfo ledger;
   final LedgerSnapshot snapshot;
   final TransactionQuery query;
+  final DashboardQuickRange? dashboardRange;
   final Map<String, Object?> config;
 
   @override
@@ -1294,6 +1295,75 @@ class _TransactionListPageState extends State<TransactionListPage> {
     }
   }
 
+  Future<void> _shiftDashboardRange(int direction) async {
+    final range = widget.dashboardRange!;
+    final start = _currentQuery.startDate!;
+    final nextStart = switch (range) {
+      DashboardQuickRange.today => DateTime(
+        start.year,
+        start.month,
+        start.day + direction,
+      ),
+      DashboardQuickRange.week => DateTime(
+        start.year,
+        start.month,
+        start.day + 7 * direction,
+      ),
+      DashboardQuickRange.month => DateTime(
+        start.year,
+        start.month + direction,
+      ),
+      DashboardQuickRange.year => DateTime(start.year + direction),
+    };
+    final nextEnd = nextStart == widget.query.startDate
+        ? widget.query.endDate!
+        : switch (range) {
+            DashboardQuickRange.today => DateTime(
+              nextStart.year,
+              nextStart.month,
+              nextStart.day + 1,
+            ),
+            DashboardQuickRange.week => DateTime(
+              nextStart.year,
+              nextStart.month,
+              nextStart.day + 7,
+            ),
+            DashboardQuickRange.month => DateTime(
+              nextStart.year,
+              nextStart.month + 1,
+            ),
+            DashboardQuickRange.year => DateTime(nextStart.year + 1),
+          };
+    final nextQuery = _currentQuery.copyWith(
+      startDate: nextStart,
+      endDate: nextEnd,
+      offset: 0,
+    );
+    final requestId = ++_pageRequestId;
+    setState(() {
+      _pageLoading = true;
+    });
+    try {
+      final snapshot = await _importer.query(widget.ledger.path, nextQuery);
+      if (!mounted || requestId != _pageRequestId) return;
+      setState(() {
+        _currentQuery = nextQuery;
+        _transactions = [...snapshot.transactions];
+        _totalCount = null;
+        _summary = null;
+        _pageLoading = false;
+      });
+      _syncPageController();
+      await _refreshSummaryAndCount();
+    } catch (error) {
+      if (!mounted || requestId != _pageRequestId) return;
+      setState(() {
+        _pageLoading = false;
+      });
+      showAppSnackBar(context, '查询失败：$error');
+    }
+  }
+
   void _syncPageController() {
     _pageController.text = _currentPage.toString();
     _pageController.selection = TextSelection.collapsed(
@@ -1340,7 +1410,26 @@ class _TransactionListPageState extends State<TransactionListPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('查询结果')),
+      appBar: AppBar(
+        title: const Text('查询结果'),
+        actions: [
+          if (widget.dashboardRange != null)
+            for (final direction in [-1, 1])
+              TextButton(
+                onPressed: _pageLoading
+                    ? null
+                    : () => _shiftDashboardRange(direction),
+                child: Text(
+                  '${direction < 0 ? '上一' : '下一'}${switch (widget.dashboardRange!) {
+                    DashboardQuickRange.today => '天',
+                    DashboardQuickRange.week => '周',
+                    DashboardQuickRange.month => '月',
+                    DashboardQuickRange.year => '年',
+                  }}',
+                ),
+              ),
+        ],
+      ),
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(16),
@@ -2575,11 +2664,7 @@ class _LedgerConfigPageState extends State<LedgerConfigPage> {
   }
 
   /// 把二级节点插入到本一级 children 的 index 缝隙（0..len）。
-  Future<void> _reorderChild(
-    String rootId,
-    String draggedId,
-    int index,
-  ) async {
+  Future<void> _reorderChild(String rootId, String draggedId, int index) async {
     final config = _copyConfig();
     final root = _findNode(config[widget.section], rootId);
     if (root == null) {
@@ -2763,7 +2848,10 @@ class _LedgerConfigPageState extends State<LedgerConfigPage> {
         children: [
           _ExchangeRateInfoBar(config: config),
           Expanded(
-            child: _CurrencyConfigList(config: config, onDelete: _disableCurrency),
+            child: _CurrencyConfigList(
+              config: config,
+              onDelete: _disableCurrency,
+            ),
           ),
         ],
       );
@@ -2999,8 +3087,7 @@ class _ConfigTreeListState extends State<_ConfigTreeList> {
   // 拖动开始瞬间"收起"(无占位)布局的冻结 rect，判定不受占位位移反馈影响。
   List<Rect> _childRects = const [];
 
-  GlobalKey _rootKey(String id) =>
-      _rootKeys.putIfAbsent(id, () => GlobalKey());
+  GlobalKey _rootKey(String id) => _rootKeys.putIfAbsent(id, () => GlobalKey());
   GlobalKey _rootLabelKey(String id) =>
       _rootLabelKeys.putIfAbsent(id, () => GlobalKey());
   GlobalKey _chipKey(String rootId, String childId) =>
@@ -3059,8 +3146,10 @@ class _ConfigTreeListState extends State<_ConfigTreeList> {
       return;
     }
     final pos = _scrollController.position;
-    final target = (pos.pixels + _autoScrollVel * 0.05)
-        .clamp(pos.minScrollExtent, pos.maxScrollExtent);
+    final target = (pos.pixels + _autoScrollVel * 0.05).clamp(
+      pos.minScrollExtent,
+      pos.maxScrollExtent,
+    );
     if (target != pos.pixels) {
       _scrollController.jumpTo(target);
       _refreshInsertionAtPointer();
@@ -3114,6 +3203,7 @@ class _ConfigTreeListState extends State<_ConfigTreeList> {
     _setAutoScrollVel(0);
     setState(() => _dragRootId = null);
   }
+
   void _setRootInsert(int i) {
     if (_rootInsert != i) {
       setState(() => _rootInsert = i);
@@ -3155,6 +3245,7 @@ class _ConfigTreeListState extends State<_ConfigTreeList> {
       _dragChildId = null;
     });
   }
+
   void _setChildInsert(int i) {
     if (_childInsert != i) {
       setState(() => _childInsert = i);
@@ -3281,14 +3372,17 @@ class _ConfigNodeTile extends StatelessWidget {
 
   bool get _sortMode => controller.widget.sortMode;
 
-  Offset _rootCenter(Offset offset) => offset +
+  Offset _rootCenter(Offset offset) =>
+      offset +
       Offset(
         controller._dragRootFbSize.width / 2,
         controller._dragRootFbSize.height / 2,
       );
 
   int _rootHalfInsert(Offset center) {
-    final rect = controller._rect(controller._rootKey(_stringValue(node['id'], '')));
+    final rect = controller._rect(
+      controller._rootKey(_stringValue(node['id'], '')),
+    );
     if (rect == null) {
       return index;
     }
@@ -3325,14 +3419,16 @@ class _ConfigNodeTile extends StatelessWidget {
       );
     }
 
-    final draggingChildHere = _sortMode &&
+    final draggingChildHere =
+        _sortMode &&
         controller._dragChildRootId == id &&
         controller._dragChildId != null;
 
     final chipWidgets = <Widget>[];
     if (draggingChildHere) {
-      final visible =
-          childList.where((c) => c['id'] != controller._dragChildId).toList();
+      final visible = childList
+          .where((c) => c['id'] != controller._dragChildId)
+          .toList();
       final insert = controller._childInsert.clamp(0, visible.length);
       final placeholder = Container(
         width: controller._dragChildSize.width,
@@ -5951,7 +6047,7 @@ class _DashboardCards extends StatelessWidget {
   final bool loading;
   final String? errorMessage;
   final Map<String, Object?>? config;
-  final ValueChanged<_DashboardQuickRange>? onRangeTap;
+  final ValueChanged<DashboardQuickRange>? onRangeTap;
 
   @override
   Widget build(BuildContext context) {
@@ -5980,7 +6076,7 @@ class _DashboardCards extends StatelessWidget {
               config: config,
               onTap: cardLoading || onRangeTap == null
                   ? null
-                  : () => onRangeTap!(_DashboardQuickRange.today),
+                  : () => onRangeTap!(DashboardQuickRange.today),
             ),
             _DashboardCard(
               title: '本周',
@@ -5989,7 +6085,7 @@ class _DashboardCards extends StatelessWidget {
               config: config,
               onTap: cardLoading || onRangeTap == null
                   ? null
-                  : () => onRangeTap!(_DashboardQuickRange.week),
+                  : () => onRangeTap!(DashboardQuickRange.week),
             ),
             _DashboardCard(
               title: '本月',
@@ -5998,7 +6094,7 @@ class _DashboardCards extends StatelessWidget {
               config: config,
               onTap: cardLoading || onRangeTap == null
                   ? null
-                  : () => onRangeTap!(_DashboardQuickRange.month),
+                  : () => onRangeTap!(DashboardQuickRange.month),
             ),
             _DashboardCard(
               title: '本年',
@@ -6007,7 +6103,7 @@ class _DashboardCards extends StatelessWidget {
               config: config,
               onTap: cardLoading || onRangeTap == null
                   ? null
-                  : () => onRangeTap!(_DashboardQuickRange.year),
+                  : () => onRangeTap!(DashboardQuickRange.year),
             ),
           ],
         ),
@@ -6419,7 +6515,7 @@ class _PaginationControls extends StatelessWidget {
             const SizedBox(width: 8),
             IconButton.outlined(
               tooltip: '尾页',
-              onPressed: loading || onLast == null ? null : onLast,
+              onPressed: !canGoNext || onLast == null ? null : onLast,
               icon: const Icon(Icons.last_page),
             ),
           ],
@@ -6906,24 +7002,24 @@ String _formatDate(DateTime dateTime) {
   return DateFormat('yyyy-MM-dd').format(dateTime);
 }
 
-enum _DashboardQuickRange { today, week, month, year }
+enum DashboardQuickRange { today, week, month, year }
 
 ({DateTime start, DateTime end}) _dashboardDateRange(
-  _DashboardQuickRange range,
+  DashboardQuickRange range,
 ) {
   final now = DateTime.now();
   final today = DateTime(now.year, now.month, now.day);
   return switch (range) {
-    _DashboardQuickRange.today => (start: today, end: today),
-    _DashboardQuickRange.week => (
+    DashboardQuickRange.today => (start: today, end: today),
+    DashboardQuickRange.week => (
       start: today.subtract(Duration(days: today.weekday - 1)),
       end: today,
     ),
-    _DashboardQuickRange.month => (
+    DashboardQuickRange.month => (
       start: DateTime(today.year, today.month),
       end: today,
     ),
-    _DashboardQuickRange.year => (start: DateTime(today.year), end: today),
+    DashboardQuickRange.year => (start: DateTime(today.year), end: today),
   };
 }
 
@@ -7714,8 +7810,3 @@ String _formatAmount(double amount) => amount.toStringAsFixed(2);
 void _showPendingFeature(BuildContext context, String featureName) {
   showAppSnackBar(context, '$featureName 将在后续迭代实现');
 }
-
-
-
-
-

@@ -195,6 +195,48 @@ void main() {
         result.snapshot.transactions.map((record) => record.id),
         unorderedEquals(['1', '2']),
       );
+      for (final label in ['首页', '上一页', '下一页', '尾页']) {
+        expect(
+          tester
+              .widget<IconButton>(
+                find.byWidgetPredicate(
+                  (widget) => widget is IconButton && widget.tooltip == label,
+                ),
+              )
+              .onPressed,
+          isNull,
+        );
+      }
+      final unit = switch (range) {
+        '今天' => '天',
+        '本周' => '周',
+        '本月' => '月',
+        _ => '年',
+      };
+      await tester.tap(find.text('上一$unit'));
+      for (var i = 0; i < 10; i++) {
+        await tester.runAsync(
+          () async => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        await tester.pumpAndSettle();
+      }
+      final previousStart = switch (range) {
+        '今天' => DateTime(start.year, start.month, start.day - 1),
+        '本周' => DateTime(start.year, start.month, start.day - 7),
+        '本月' => DateTime(start.year, start.month - 1),
+        _ => DateTime(start.year - 1),
+      };
+      String date(DateTime value) =>
+          '${value.year.toString().padLeft(4, '0')}-${value.month.toString().padLeft(2, '0')}-${value.day.toString().padLeft(2, '0')}';
+      expect(find.textContaining(date(previousStart)), findsWidgets);
+      await tester.tap(find.text('下一$unit'));
+      for (var i = 0; i < 10; i++) {
+        await tester.runAsync(
+          () async => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        await tester.pumpAndSettle();
+      }
+      expect(find.textContaining(date(start)), findsWidgets);
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }

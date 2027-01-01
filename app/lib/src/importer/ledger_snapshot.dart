@@ -122,10 +122,15 @@ class TransactionQuery {
   final int limit;
   final int offset;
 
-  TransactionQuery copyWith({int? limit, int? offset}) {
+  TransactionQuery copyWith({
+    int? limit,
+    int? offset,
+    DateTime? startDate,
+    DateTime? endDate,
+  }) {
     return TransactionQuery(
-      startDate: startDate,
-      endDate: endDate,
+      startDate: startDate ?? this.startDate,
+      endDate: endDate ?? this.endDate,
       includeIncome: includeIncome,
       includeExpense: includeExpense,
       minAmount: minAmount,
